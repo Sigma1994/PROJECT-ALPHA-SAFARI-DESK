@@ -1,0 +1,6 @@
+{
+  "name": "RouteGuard Ops — Multi-Agent Itinerary & Booking Verifier",
+  "description": "Independent Production Case Study — Safari & Ground-Ops Booking Verifier Blueprint with deterministic constraint enforcement, compensating rollbacks, Gemini function calling, HITL sign-off, and a 20-case adversarial failure suite.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

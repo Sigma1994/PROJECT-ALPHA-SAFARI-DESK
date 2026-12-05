@@ -1,0 +1,443 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global Safety Net default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'davey.king254@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+        (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        data.role in ['OPERATOR', 'ADMIN'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminGrant(data) {
+      return data.keys().hasAll(['uid', 'grantedByUid', 'note', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'grantedByUid', 'note', 'createdAt']) &&
+        isValidId(data.uid) &&
+        isValidId(data.grantedByUid) &&
+        data.note is string && data.note.size() <= 240 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSupplier(data) {
+      return data.keys().hasAll([
+          'supplierId', 'name', 'type', 'region', 'location',
+          'availableRooms', 'maxPaxPerRoom', 'rateUsd', 'requiredDepositPct',
+          'notes', 'active', 'updatedByUid', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'supplierId', 'name', 'type', 'region', 'location',
+          'availableRooms', 'maxPaxPerRoom', 'rateUsd', 'requiredDepositPct',
+          'gateCloseTimeEat', 'doubleBookedStartIso', 'doubleBookedEndIso',
+          'doubleBookedRef', 'cutoffWindowNote', 'notes', 'active',
+          'updatedByUid', 'updatedAt'
+        ]) &&
+        isValidId(data.supplierId) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 140 &&
+        data.type in ['FLIGHT', 'TRANSFER', 'LODGE', 'PARK_ENTRY'] &&
+        data.region is string && data.region.size() <= 80 &&
+        data.location is string && data.location.size() <= 120 &&
+        data.availableRooms is int && data.availableRooms >= 0 && data.availableRooms <= 1000 &&
+        data.maxPaxPerRoom is int && data.maxPaxPerRoom >= 1 && data.maxPaxPerRoom <= 100 &&
+        (data.rateUsd is int || data.rateUsd is float) && data.rateUsd >= 0 && data.rateUsd <= 1000000 &&
+        (data.requiredDepositPct is int || data.requiredDepositPct is float) &&
+        data.requiredDepositPct >= 0 && data.requiredDepositPct <= 1 &&
+        (!('gateCloseTimeEat' in data) || (data.gateCloseTimeEat is string && data.gateCloseTimeEat.size() <= 10)) &&
+        (!('doubleBookedStartIso' in data) || (data.doubleBookedStartIso is string && data.doubleBookedStartIso.size() <= 40)) &&
+        (!('doubleBookedEndIso' in data) || (data.doubleBookedEndIso is string && data.doubleBookedEndIso.size() <= 40)) &&
+        (!('doubleBookedRef' in data) || (data.doubleBookedRef is string && data.doubleBookedRef.size() <= 40)) &&
+        (!('cutoffWindowNote' in data) || (data.cutoffWindowNote is string && data.cutoffWindowNote.size() <= 300)) &&
+        data.notes is string && data.notes.size() <= 400 &&
+        data.active is bool &&
+        isValidId(data.updatedByUid) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRuleConfig(data) {
+      return data.keys().hasAll([
+          'configId', 'criticalWeight', 'highWeight', 'maxRiskScore',
+          'rateDriftThresholdPct', 'globalMinBufferOverrideMins',
+          'defaultGateCurfewEat', 'enforceDepositLock', 'enforceCurfewLock',
+          'autoRollbackOnConflict', 'updatedByUid', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'configId', 'criticalWeight', 'highWeight', 'maxRiskScore',
+          'rateDriftThresholdPct', 'globalMinBufferOverrideMins',
+          'defaultGateCurfewEat', 'enforceDepositLock', 'enforceCurfewLock',
+          'autoRollbackOnConflict', 'updatedByUid', 'updatedAt'
+        ]) &&
+        isValidId(data.configId) &&
+        data.criticalWeight is int && data.criticalWeight >= 1 && data.criticalWeight <= 100 &&
+        data.highWeight is int && data.highWeight >= 1 && data.highWeight <= 100 &&
+        data.maxRiskScore is int && data.maxRiskScore >= 10 && data.maxRiskScore <= 100 &&
+        (data.rateDriftThresholdPct is int || data.rateDriftThresholdPct is float) &&
+        data.rateDriftThresholdPct >= 0 && data.rateDriftThresholdPct <= 100 &&
+        data.globalMinBufferOverrideMins is int &&
+        data.globalMinBufferOverrideMins >= 0 && data.globalMinBufferOverrideMins <= 480 &&
+        data.defaultGateCurfewEat is string &&
+        data.defaultGateCurfewEat.size() >= 4 && data.defaultGateCurfewEat.size() <= 10 &&
+        data.enforceDepositLock is bool &&
+        data.enforceCurfewLock is bool &&
+        data.autoRollbackOnConflict is bool &&
+        isValidId(data.updatedByUid) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVerificationRun(data) {
+      return data.keys().hasAll([
+          'runId', 'ownerId', 'ownerEmail', 'scenarioId', 'scenarioName',
+          'status', 'riskScore', 'backendLatencyMs', 'violationCount',
+          'proposalCount', 'totalRateUsd', 'exposedUsd', 'legs',
+          'violations', 'proposals', 'stepLogs', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'runId', 'ownerId', 'ownerEmail', 'scenarioId', 'scenarioName',
+          'status', 'riskScore', 'backendLatencyMs', 'violationCount',
+          'proposalCount', 'totalRateUsd', 'exposedUsd', 'legs',
+          'violations', 'proposals', 'stepLogs', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.runId) &&
+        isValidId(data.ownerId) &&
+        data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 200 &&
+        data.scenarioId is string && data.scenarioId.size() <= 80 &&
+        data.scenarioName is string && data.scenarioName.size() <= 140 &&
+        data.status in [
+          'DRAFT', 'VERIFYING_INVENTORY', 'CONFLICT_DETECTED',
+          'PROPOSING_RESOLUTION', 'AWAITING_HITL', 'ROLLED_BACK', 'VERIFIED'
+        ] &&
+        (data.riskScore is int || data.riskScore is float) && data.riskScore >= 0 && data.riskScore <= 100 &&
+        (data.backendLatencyMs is int || data.backendLatencyMs is float) && data.backendLatencyMs >= 0 && data.backendLatencyMs <= 120000 &&
+        data.violationCount is int && data.violationCount >= 0 && data.violationCount <= 100 &&
+        data.proposalCount is int && data.proposalCount >= 0 && data.proposalCount <= 100 &&
+        (data.totalRateUsd is int || data.totalRateUsd is float) && data.totalRateUsd >= 0 &&
+        (data.exposedUsd is int || data.exposedUsd is float) && data.exposedUsd >= 0 &&
+        data.legs is list && data.legs.size() >= 1 && data.legs.size() <= 20 && data.legs[0] is map &&
+        data.violations is list && data.violations.size() <= 50 && (data.violations.size() == 0 || data.violations[0] is map) &&
+        data.proposals is list && data.proposals.size() <= 50 && (data.proposals.size() == 0 || data.proposals[0] is map) &&
+        data.stepLogs is list && data.stepLogs.size() <= 50 && (data.stepLogs.size() == 0 || data.stepLogs[0] is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDecisionLog(data) {
+      return data.keys().hasAll([
+          'logId', 'runId', 'actorUid', 'actorEmail', 'decision',
+          'proposalId', 'operatorNote', 'previousStatus', 'nextStatus', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'logId', 'runId', 'actorUid', 'actorEmail', 'decision',
+          'proposalId', 'operatorNote', 'previousStatus', 'nextStatus', 'createdAt'
+        ]) &&
+        isValidId(data.logId) &&
+        isValidId(data.runId) &&
+        isValidId(data.actorUid) &&
+        data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 200 &&
+        data.decision in ['APPROVED', 'REJECTED', 'OVERRIDDEN', 'ROLLBACK_SNAPSHOT'] &&
+        data.proposalId is string && data.proposalId.size() <= 80 &&
+        data.operatorNote is string && data.operatorNote.size() >= 3 && data.operatorNote.size() <= 400 &&
+        data.previousStatus is string && data.previousStatus.size() <= 40 &&
+        data.nextStatus is string && data.nextStatus.size() <= 40 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidTripRequest(data) {
+      return data.keys().hasAll([
+          'requestId', 'ownerId', 'ownerEmail', 'clientName', 'clientEmail',
+          'clientPhone', 'startDateIso', 'nights', 'paxCount', 'roomsRequested',
+          'budgetUsd', 'targetRegions', 'specialNotes', 'status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'requestId', 'ownerId', 'ownerEmail', 'clientName', 'clientEmail',
+          'clientPhone', 'startDateIso', 'nights', 'paxCount', 'roomsRequested',
+          'budgetUsd', 'targetRegions', 'specialNotes', 'status',
+          'convertedRunId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.requestId) &&
+        isValidId(data.ownerId) &&
+        data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 200 &&
+        data.clientName is string && data.clientName.size() >= 2 && data.clientName.size() <= 120 &&
+        data.clientEmail is string && data.clientEmail.size() <= 200 &&
+        data.clientPhone is string && data.clientPhone.size() <= 40 &&
+        data.startDateIso is string && data.startDateIso.size() >= 8 && data.startDateIso.size() <= 40 &&
+        data.nights is int && data.nights >= 1 && data.nights <= 60 &&
+        data.paxCount is int && data.paxCount >= 1 && data.paxCount <= 100 &&
+        data.roomsRequested is int && data.roomsRequested >= 1 && data.roomsRequested <= 50 &&
+        (data.budgetUsd is int || data.budgetUsd is float) && data.budgetUsd >= 0 && data.budgetUsd <= 5000000 &&
+        data.targetRegions is string && data.targetRegions.size() <= 200 &&
+        data.specialNotes is string && data.specialNotes.size() <= 600 &&
+        data.status in ['NEW', 'REVIEWING', 'CONVERTED', 'CANCELLED'] &&
+        (!('convertedRunId' in data) || (data.convertedRunId is string && data.convertedRunId.size() <= 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidShareableQuote(data) {
+      return data.keys().hasAll([
+          'quoteId', 'runId', 'ownerId', 'clientLabel', 'title', 'status',
+          'riskScore', 'totalRateUsd', 'depositPaidUsd', 'requiredDepositUsd',
+          'violationCount', 'legs', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'quoteId', 'runId', 'ownerId', 'clientLabel', 'title', 'status',
+          'riskScore', 'totalRateUsd', 'depositPaidUsd', 'requiredDepositUsd',
+          'violationCount', 'legs', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.quoteId) &&
+        isValidId(data.runId) &&
+        isValidId(data.ownerId) &&
+        data.clientLabel is string && data.clientLabel.size() >= 2 && data.clientLabel.size() <= 80 &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+        data.status in [
+          'DRAFT', 'VERIFYING_INVENTORY', 'CONFLICT_DETECTED',
+          'PROPOSING_RESOLUTION', 'AWAITING_HITL', 'ROLLED_BACK', 'VERIFIED'
+        ] &&
+        (data.riskScore is int || data.riskScore is float) && data.riskScore >= 0 && data.riskScore <= 100 &&
+        (data.totalRateUsd is int || data.totalRateUsd is float) && data.totalRateUsd >= 0 &&
+        (data.depositPaidUsd is int || data.depositPaidUsd is float) && data.depositPaidUsd >= 0 &&
+        (data.requiredDepositUsd is int || data.requiredDepositUsd is float) && data.requiredDepositUsd >= 0 &&
+        data.violationCount is int && data.violationCount >= 0 && data.violationCount <= 100 &&
+        data.legs is list && data.legs.size() >= 1 && data.legs.size() <= 20 && data.legs[0] is map &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().role == 'OPERATOR' || isBootstrappedAdmin());
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt'])
+          ) ||
+          isAdmin()
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidAdminGrant(incoming()) &&
+        incoming().uid == userId &&
+        incoming().grantedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+      allow update: if false;
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /suppliers/{supplierId} {
+      allow get: if isValidId(supplierId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && resource.data.supplierId is string;
+      allow create, update: if isVerifiedUser() &&
+        isValidId(supplierId) &&
+        isValidSupplier(incoming()) &&
+        incoming().supplierId == supplierId &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if isValidId(supplierId) && isAdmin();
+    }
+
+    match /ruleConfigs/{configId} {
+      allow get: if isValidId(configId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && resource.data.configId is string;
+      allow create, update: if isVerifiedUser() &&
+        isValidId(configId) &&
+        isValidRuleConfig(incoming()) &&
+        incoming().configId == configId &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow delete: if isValidId(configId) && isAdmin();
+    }
+
+    match /verificationRuns/{runId} {
+      allow get: if isValidId(runId) &&
+        isVerifiedUser() &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(runId) &&
+        isValidVerificationRun(incoming()) &&
+        incoming().runId == runId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(runId) &&
+        isValidVerificationRun(incoming()) &&
+        incoming().runId == existing().runId &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            existing().ownerId == request.auth.uid &&
+            existing().status != 'VERIFIED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'riskScore', 'backendLatencyMs', 'violationCount',
+              'proposalCount', 'totalRateUsd', 'exposedUsd', 'legs',
+              'violations', 'proposals', 'stepLogs', 'updatedAt'
+            ])
+          ) ||
+          isAdmin()
+        );
+      allow delete: if isValidId(runId) && isAdmin();
+
+      match /decisionLogs/{logId} {
+        allow get: if isValidId(runId) &&
+          isValidId(logId) &&
+          isVerifiedUser() &&
+          (get(/databases/$(database)/documents/verificationRuns/$(runId)).data.ownerId == request.auth.uid || isAdmin());
+        allow list: if isValidId(runId) &&
+          isVerifiedUser() &&
+          (get(/databases/$(database)/documents/verificationRuns/$(runId)).data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isVerifiedUser() &&
+          isValidId(runId) &&
+          isValidId(logId) &&
+          isValidDecisionLog(incoming()) &&
+          incoming().logId == logId &&
+          incoming().runId == runId &&
+          incoming().actorUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/verificationRuns/$(runId)) &&
+          (get(/databases/$(database)/documents/verificationRuns/$(runId)).data.ownerId == request.auth.uid || isAdmin());
+        allow update, delete: if false;
+      }
+    }
+
+    match /tripRequests/{requestId} {
+      allow get: if isValidId(requestId) &&
+        isVerifiedUser() &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(requestId) &&
+        isValidTripRequest(incoming()) &&
+        incoming().requestId == requestId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().status == 'NEW' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(requestId) &&
+        isValidTripRequest(incoming()) &&
+        incoming().requestId == existing().requestId &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().status in ['NEW', 'REVIEWING'] &&
+        (
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'clientName', 'clientEmail', 'clientPhone', 'startDateIso',
+              'nights', 'paxCount', 'roomsRequested', 'budgetUsd',
+              'targetRegions', 'specialNotes', 'status', 'convertedRunId', 'updatedAt'
+            ])
+          ) ||
+          isAdmin()
+        );
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    match /quotes/{quoteId} {
+      // Zero-PII shareable quote document: lookup allowed only by exact non-guessable quoteId; listing restricted to owner/admin
+      allow get: if isValidId(quoteId);
+      allow list: if isVerifiedUser() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(quoteId) &&
+        isValidShareableQuote(incoming()) &&
+        incoming().quoteId == quoteId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(quoteId) &&
+        isValidShareableQuote(incoming()) &&
+        incoming().quoteId == existing().quoteId &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'runId', 'clientLabel', 'title', 'status', 'riskScore',
+              'totalRateUsd', 'depositPaidUsd', 'requiredDepositUsd',
+              'violationCount', 'legs', 'updatedAt'
+            ])
+          ) ||
+          isAdmin()
+        );
+      allow delete: if isValidId(quoteId) && isAdmin();
+    }
+
+    match /test/{docId} {
+      allow get: if isValidId(docId) && docId == 'connection' && isSignedIn();
+      allow list, write: if false;
+    }
+  }
+}

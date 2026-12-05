@@ -1,0 +1,613 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated operator or admin profile with RBAC role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["OPERATOR", "ADMIN"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Trusted database record granting admin privileges to a verified UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grantedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "grantedByUid", "note", "createdAt"]
+    },
+    "SupplierConfig": {
+      "title": "SupplierConfig",
+      "description": "Admin-managed safari supplier inventory, tariff, deposit lock, and gate curfew policy.",
+      "type": "object",
+      "properties": {
+        "supplierId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "type": {
+          "type": "string",
+          "enum": ["FLIGHT", "TRANSFER", "LODGE", "PARK_ENTRY"]
+        },
+        "region": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "availableRooms": {
+          "type": "integer"
+        },
+        "maxPaxPerRoom": {
+          "type": "integer"
+        },
+        "rateUsd": {
+          "type": "number"
+        },
+        "requiredDepositPct": {
+          "type": "number"
+        },
+        "gateCloseTimeEat": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "doubleBookedStartIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "doubleBookedEndIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "doubleBookedRef": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "cutoffWindowNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "supplierId",
+        "name",
+        "type",
+        "region",
+        "location",
+        "availableRooms",
+        "maxPaxPerRoom",
+        "rateUsd",
+        "requiredDepositPct",
+        "notes",
+        "active",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "RuleConfig": {
+      "title": "RuleConfig",
+      "description": "Global verification thresholds, risk weights, curfew, and rollback policy configured by Admin.",
+      "type": "object",
+      "properties": {
+        "configId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "criticalWeight": {
+          "type": "integer"
+        },
+        "highWeight": {
+          "type": "integer"
+        },
+        "maxRiskScore": {
+          "type": "integer"
+        },
+        "rateDriftThresholdPct": {
+          "type": "number"
+        },
+        "globalMinBufferOverrideMins": {
+          "type": "integer"
+        },
+        "defaultGateCurfewEat": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "enforceDepositLock": {
+          "type": "boolean"
+        },
+        "enforceCurfewLock": {
+          "type": "boolean"
+        },
+        "autoRollbackOnConflict": {
+          "type": "boolean"
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "configId",
+        "criticalWeight",
+        "highWeight",
+        "maxRiskScore",
+        "rateDriftThresholdPct",
+        "globalMinBufferOverrideMins",
+        "defaultGateCurfewEat",
+        "enforceDepositLock",
+        "enforceCurfewLock",
+        "autoRollbackOnConflict",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "VerificationRun": {
+      "title": "VerificationRun",
+      "description": "Persisted itinerary verification run, violations, recovery proposals, and step logs.",
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "scenarioId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "scenarioName": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "DRAFT",
+            "VERIFYING_INVENTORY",
+            "CONFLICT_DETECTED",
+            "PROPOSING_RESOLUTION",
+            "AWAITING_HITL",
+            "ROLLED_BACK",
+            "VERIFIED"
+          ]
+        },
+        "riskScore": {
+          "type": "integer"
+        },
+        "backendLatencyMs": {
+          "type": "integer"
+        },
+        "violationCount": {
+          "type": "integer"
+        },
+        "proposalCount": {
+          "type": "integer"
+        },
+        "totalRateUsd": {
+          "type": "number"
+        },
+        "exposedUsd": {
+          "type": "number"
+        },
+        "legs": {
+          "type": "array"
+        },
+        "violations": {
+          "type": "array"
+        },
+        "proposals": {
+          "type": "array"
+        },
+        "stepLogs": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "runId",
+        "ownerId",
+        "ownerEmail",
+        "scenarioId",
+        "scenarioName",
+        "status",
+        "riskScore",
+        "backendLatencyMs",
+        "violationCount",
+        "proposalCount",
+        "totalRateUsd",
+        "exposedUsd",
+        "legs",
+        "violations",
+        "proposals",
+        "stepLogs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DecisionLogEntry": {
+      "title": "DecisionLogEntry",
+      "description": "Immutable Human-in-the-Loop operator sign-off or rollback audit entry under a verification run.",
+      "type": "object",
+      "properties": {
+        "logId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "decision": {
+          "type": "string",
+          "enum": ["APPROVED", "REJECTED", "OVERRIDDEN", "ROLLBACK_SNAPSHOT"]
+        },
+        "proposalId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "operatorNote": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 400
+        },
+        "previousStatus": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "nextStatus": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "logId",
+        "runId",
+        "actorUid",
+        "actorEmail",
+        "decision",
+        "proposalId",
+        "operatorNote",
+        "previousStatus",
+        "nextStatus",
+        "createdAt"
+      ]
+    },
+    "TripRequest": {
+      "title": "TripRequest",
+      "description": "Client safari trip intake request converted by operators into verified multi-leg itineraries.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "clientName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "clientEmail": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "clientPhone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "startDateIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "nights": {
+          "type": "integer"
+        },
+        "paxCount": {
+          "type": "integer"
+        },
+        "roomsRequested": {
+          "type": "integer"
+        },
+        "budgetUsd": {
+          "type": "number"
+        },
+        "targetRegions": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "specialNotes": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "status": {
+          "type": "string",
+          "enum": ["NEW", "REVIEWING", "CONVERTED", "CANCELLED"]
+        },
+        "convertedRunId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "requestId",
+        "ownerId",
+        "ownerEmail",
+        "clientName",
+        "clientEmail",
+        "clientPhone",
+        "startDateIso",
+        "nights",
+        "paxCount",
+        "roomsRequested",
+        "budgetUsd",
+        "targetRegions",
+        "specialNotes",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ShareableQuote": {
+      "title": "ShareableQuote",
+      "description": "Zero-PII client-facing safari quote and verification summary addressable by quoteId.",
+      "type": "object",
+      "properties": {
+        "quoteId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clientLabel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "DRAFT",
+            "VERIFYING_INVENTORY",
+            "CONFLICT_DETECTED",
+            "PROPOSING_RESOLUTION",
+            "AWAITING_HITL",
+            "ROLLED_BACK",
+            "VERIFIED"
+          ]
+        },
+        "riskScore": {
+          "type": "integer"
+        },
+        "totalRateUsd": {
+          "type": "number"
+        },
+        "depositPaidUsd": {
+          "type": "number"
+        },
+        "requiredDepositUsd": {
+          "type": "number"
+        },
+        "violationCount": {
+          "type": "integer"
+        },
+        "legs": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "quoteId",
+        "runId",
+        "ownerId",
+        "clientLabel",
+        "title",
+        "status",
+        "riskScore",
+        "totalRateUsd",
+        "depositPaidUsd",
+        "requiredDepositUsd",
+        "violationCount",
+        "legs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Verified operator/admin profiles; PII isolated to profile owner and admins."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminGrant" },
+      "description": "Trusted database-backed admin grants; readable and writable only by existing admins."
+    },
+    "/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/SupplierConfig" },
+      "description": "Dynamic supplier inventory, tariff rates, deposits, and curfew windows editable by admins."
+    },
+    "/ruleConfigs/{configId}": {
+      "schema": { "$ref": "#/entities/RuleConfig" },
+      "description": "Active multi-agent verification thresholds and risk scoring policy editable by admins."
+    },
+    "/verificationRuns/{runId}": {
+      "schema": { "$ref": "#/entities/VerificationRun" },
+      "description": "Persisted verification runs scoped to ownerId or accessible by admins."
+    },
+    "/verificationRuns/{runId}/decisionLogs/{logId}": {
+      "schema": { "$ref": "#/entities/DecisionLogEntry" },
+      "description": "Immutable HITL decision log subcollection guarded by parent run ownership or admin role."
+    },
+    "/tripRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/TripRequest" },
+      "description": "Client trip intake queue records scoped to ownerId or admins."
+    },
+    "/quotes/{quoteId}": {
+      "schema": { "$ref": "#/entities/ShareableQuote" },
+      "description": "Zero-PII client quote snapshots shareable by quoteId."
+    }
+  }
+}
