@@ -33,6 +33,10 @@ interface AgentPipelineCenterPaneProps {
   violations: ConstraintViolation[];
   stepLogs: AgentStepLog[];
   modelRanking?: RecoveryRankingResult | null;
+  orchestratorEngine?: string;
+  threadId?: string;
+  graphPath?: string[];
+  checkpointPaused?: boolean;
   evalSuite: EvalSuiteResponse | null;
   evalError?: string;
   benchmark: RuleVsModelBenchmark | null;
@@ -193,6 +197,10 @@ export function AgentPipelineCenterPane({
   violations,
   stepLogs,
   modelRanking = null,
+  orchestratorEngine,
+  threadId,
+  graphPath = [],
+  checkpointPaused = false,
   evalSuite,
   evalError,
   benchmark,
@@ -245,9 +253,14 @@ export function AgentPipelineCenterPane({
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="text-sm font-semibold text-[#F8FAFC]">
-              Multi-Agent Execution Pipeline (External FastAPI State Machine)
+              Multi-Agent Execution Pipeline (LangGraph StateGraph)
             </h2>
             <span className="text-xs font-mono text-[#64748B] tabular-nums">Run {runId}</span>
+            {orchestratorEngine && (
+              <span className="px-2 py-0.5 rounded bg-[#38BDF8]/10 border border-[#38BDF8]/30 font-mono text-[10px] text-[#38BDF8]">
+                {orchestratorEngine}
+              </span>
+            )}
             <span className="text-xs font-mono text-[#94A3B8] tabular-nums">
               Risk:{' '}
               <strong
@@ -263,11 +276,18 @@ export function AgentPipelineCenterPane({
               </strong>
             </span>
           </div>
-          <span
-            className={`text-xs font-mono font-medium px-2.5 py-0.5 border rounded ${statusBadge.classes}`}
-          >
-            {statusBadge.label}
-          </span>
+          <div className="flex items-center gap-2">
+            {checkpointPaused && (
+              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#F59E0B]/10 border border-[#F59E0B]/30 text-[#FBBF24]">
+                interrupt() paused
+              </span>
+            )}
+            <span
+              className={`text-xs font-mono font-medium px-2.5 py-0.5 border rounded ${statusBadge.classes}`}
+            >
+              {statusBadge.label}
+            </span>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
@@ -297,6 +317,27 @@ export function AgentPipelineCenterPane({
             );
           })}
         </div>
+
+        {(graphPath.length > 0 || threadId) && (
+          <div className="mt-3 pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+            <div className="flex flex-wrap items-center gap-1.5 text-[#94A3B8]">
+              <span className="text-[#64748B]">Graph Path:</span>
+              {graphPath.map((node, i) => (
+                <span key={`${node}-${i}`} className="inline-flex items-center gap-1">
+                  <span className="px-1.5 py-0.5 rounded bg-[#090B10] border border-white/10 text-[#38BDF8]">
+                    {node}
+                  </span>
+                  {i < graphPath.length - 1 && <span className="text-[#64748B]">→</span>}
+                </span>
+              ))}
+            </div>
+            {threadId && (
+              <span className="text-[#64748B]">
+                thread_id: <span className="text-[#94A3B8]">{threadId}</span>
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Tab Switcher: Execution Trace vs Failure Evaluation Matrix vs Rule vs Model Benchmark */}

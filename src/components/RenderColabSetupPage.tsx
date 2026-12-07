@@ -152,7 +152,7 @@ export function RenderColabSetupPage({
 }: RenderColabSetupPageProps) {
   const [templates, setTemplates] = useState<SetupTemplatesResponse | null>(null);
   const [activeFileTab, setActiveFileTab] = useState<
-    'mainPy' | 'requirementsTxt' | 'renderYaml' | 'dockerfile'
+    'mainPy' | 'requirementsTxt' | 'runtimeTxt' | 'renderYaml' | 'dockerfile'
   >('mainPy');
   const [r1ChecklistDone, setR1ChecklistDone] = useState<boolean>(false);
   const [renderTargetUrl, setRenderTargetUrl] = useState<string>(
@@ -161,6 +161,8 @@ export function RenderColabSetupPage({
   const [colabJsonInput, setColabJsonInput] = useState<string>('');
   const [tunnelTargetUrl, setTunnelTargetUrl] = useState<string>('');
   const [runningStep, setRunningStep] = useState<SetupStepId | null>(null);
+  const [runningRoundtrip, setRunningRoundtrip] = useState<boolean>(false);
+  const [roundtripResult, setRoundtripResult] = useState<SetupProbeResult | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -249,6 +251,25 @@ export function RenderColabSetupPage({
     }
   };
 
+  const runR3RoundtripProbe = async () => {
+    setRunningRoundtrip(true);
+    try {
+      const res = await fetch('/api/setup/probe-langgraph-roundtrip', { method: 'POST' });
+      const data = (await res.json()) as SetupProbeResult;
+      setRoundtripResult(data);
+      onRefreshBackendHealth();
+    } catch (err) {
+      setRoundtripResult({
+        passed: false,
+        checkedAtIso: new Date().toISOString(),
+        summary: 'Network failure during live LangGraph interrupt/resume roundtrip.',
+        error: err instanceof Error ? err.message : 'Network error',
+      });
+    } finally {
+      setRunningRoundtrip(false);
+    }
+  };
+
   const runC1ValidateColabJson = async (overrideJson?: string) => {
     setRunningStep('c1');
     const payloadJson = overrideJson ?? colabJsonInput;
@@ -299,20 +320,22 @@ export function RenderColabSetupPage({
       ? templates.mainPy
       : activeFileTab === 'requirementsTxt'
         ? templates.requirementsTxt
-        : activeFileTab === 'renderYaml'
-          ? templates.renderYaml
-          : (templates.dockerfile ?? 'FROM python:3.12-slim\n...')
+        : activeFileTab === 'runtimeTxt'
+          ? (templates.runtimeTxt ?? 'python-3.12.8')
+          : activeFileTab === 'renderYaml'
+            ? templates.renderYaml
+            : (templates.dockerfile ?? 'FROM python:3.12-slim\n...')
     : 'Loading starter template...';
 
   const gitCliSnippet = `mkdir routeguard-ops-verifier && cd routeguard-ops-verifier
-# Save main.py, requirements.txt, render.yaml, and Dockerfile from the tabs below into this folder
+# Save main.py, requirements.txt, runtime.txt, render.yaml, and Dockerfile from the tabs below
 git init -b main
-git add main.py requirements.txt render.yaml Dockerfile
-git commit -m "Add Safari Desk FastAPI verifier"
+git add main.py requirements.txt runtime.txt render.yaml Dockerfile
+git commit -m "Add Safari Desk LangGraph v2.1.0 verifier"
 git remote add origin https://github.com/<YOUR_USERNAME>/routeguard-ops-verifier.git
 git push -u origin main`;
 
-  const colabTunnelSnippet = `!pip install -q fastapi uvicorn pydantic
+  const colabTunnelSnippet = `!pip install -q fastapi uvicorn pydantic langgraph langchain-core
 # 1. Save main.py in Colab (or write it with %%writefile main.py), then start uvicorn in background:
 !nohup uvicorn main:app --host 0.0.0.0 --port 8000 >/tmp/uvicorn.log 2>&1 &
 # 2. Download cloudflared and open a temporary public HTTPS tunnel:
@@ -329,7 +352,7 @@ git push -u origin main`;
               Render &amp; Colab Setup &amp; Verification
             </h2>
             <p className="text-xs text-[#94A3B8] max-w-3xl leading-relaxed">
-              Follow these five steps in order to deploy the Python FastAPI verifier on Render&apos;s
+              Follow these five steps in order to deploy the Python FastAPI + LangGraph verifier on Render&apos;s
               Free Web Service, connect{' '}
               <code className="font-mono text-[#F8FAFC]">BACKEND_VERIFIER_URL</code>, and validate
               batch failure checks in Google Colab. Each verification button only passes after a real
@@ -360,6 +383,31 @@ git push -u origin main`;
           </div>
         </div>
 
+        {/* Deploy Sync Drift Callout */}
+        {backendHealth.state === 'CONNECTED' && backendHealth.deploySync && (
+          <div
+            className={`p-3.5 rounded-md border flex items-start gap-2.5 text-xs ${
+              backendHealth.deploySync.status === 'UP_TO_DATE'
+                ? 'bg-[#10B981]/[0.07] border-[#10B981]/30'
+                : 'bg-[#F59E0B]/[0.08] border-[#F59E0B]/35'
+            }`}
+          >
+            {backendHealth.deploySync.status === 'UP_TO_DATE' ? (
+              <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-[#FBBF24] shrink-0 mt-0.5" />
+            )}
+            <div className="space-y-1 text-[#94A3B8] leading-relaxed">
+              <div className="font-semibold text-[#F8FAFC]">
+                {backendHealth.deploySync.status === 'UP_TO_DATE'
+                  ? `External Backend Sync Verified (${backendHealth.deploySync.version ?? 'v2.1.0'} · ${backendHealth.deploySync.checkpointStore ?? 'sqlite+memory'})`
+                  : 'External Backend Outdated — Step R1 Redeploy Needed'}
+              </div>
+              <p>{backendHealth.deploySync.message}</p>
+            </div>
+          </div>
+        )}
+
         {/* Repository Clarification Callout */}
         <div className="p-3.5 rounded-md bg-[#38BDF8]/[0.07] border border-[#38BDF8]/25 flex items-start gap-2.5 text-xs">
           <AlertTriangle className="w-4 h-4 text-[#38BDF8] shrink-0 mt-0.5" />
@@ -372,13 +420,11 @@ git push -u origin main`;
               and create a <strong className="text-[#F8FAFC]">separate, Python-only GitHub repository</strong>{' '}
               (for example <code className="font-mono text-[#F8FAFC]">routeguard-ops-verifier</code>)
               for the FastAPI backend. Putting only <code className="font-mono text-[#F8FAFC]">main.py</code>,{' '}
-              <code className="font-mono text-[#F8FAFC]">requirements.txt</code>, and{' '}
+              <code className="font-mono text-[#F8FAFC]">requirements.txt</code>,{' '}
+              <code className="font-mono text-[#F8FAFC]">runtime.txt</code>, and{' '}
               <code className="font-mono text-[#F8FAFC]">render.yaml</code> in a dedicated repo lets
-              Render auto-detect Python immediately without seeing Node&apos;s{' '}
-              <code className="font-mono text-[#F8FAFC]">package.json</code>. (If you prefer one
-              monorepo, place those 3 files inside a <code className="font-mono text-[#F8FAFC]">backend/</code>{' '}
-              subfolder and set Render&apos;s <strong className="text-[#F8FAFC]">Root Directory</strong> to{' '}
-              <code className="font-mono text-[#F8FAFC]">backend</code> in Step R2.)
+              Render pin Python 3.12.8 and auto-detect Python cleanly without seeing Node&apos;s{' '}
+              <code className="font-mono text-[#F8FAFC]">package.json</code>.
             </p>
           </div>
         </div>
@@ -390,18 +436,22 @@ git push -u origin main`;
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-xs font-mono text-[#38BDF8]">
               <FileCode2 className="w-4 h-4" />
-              <span>Step R1 · Render Deployment Prep</span>
+              <span>Step R1 · Render Deployment Prep (v2.1.0)</span>
             </div>
             <h3 className="text-base font-bold text-[#F8FAFC]">
-              Prepare FastAPI Code &amp; New Python Git Repository
+              Prepare LangGraph + FastAPI Code &amp; New Python Git Repository
             </h3>
             <p className="text-xs text-[#94A3B8] max-w-3xl">
-              Create a new Git repository containing <code className="font-mono text-[#F8FAFC]">main.py</code>,{' '}
-              <code className="font-mono text-[#F8FAFC]">requirements.txt</code>, and{' '}
-              <code className="font-mono text-[#F8FAFC]">render.yaml</code>. The starter service exposes{' '}
-              <code className="font-mono text-[#F8FAFC]">GET /health</code>,{' '}
-              <code className="font-mono text-[#F8FAFC]">POST /verify</code>, and{' '}
-              <code className="font-mono text-[#F8FAFC]">POST /evals</code> with CORS enabled and fits cleanly inside Render&apos;s 512 MB RAM ceiling.
+              Create or update your Python Git repository with <code className="font-mono text-[#F8FAFC]">main.py</code>{' '}
+              (compiled LangGraph <code className="font-mono text-[#F8FAFC]">StateGraph</code> with durable{' '}
+              <code className="font-mono text-[#F8FAFC]">SqlitePersistentSaver</code>,{' '}
+              <code className="font-mono text-[#F8FAFC]">interrupt()/Command</code>, native Python{' '}
+              <code className="font-mono text-[#F8FAFC]">rank_with_gemini</code> guardrail, and 9-case{' '}
+              <code className="font-mono text-[#F8FAFC]">POST /evals</code>),{' '}
+              <code className="font-mono text-[#F8FAFC]">requirements.txt</code>,{' '}
+              <code className="font-mono text-[#F8FAFC]">runtime.txt</code> (<code className="font-mono text-[#F8FAFC]">python-3.12.8</code>), and{' '}
+              <code className="font-mono text-[#F8FAFC]">render.yaml</code> /{' '}
+              <code className="font-mono text-[#F8FAFC]">Dockerfile</code>.
             </p>
           </div>
           <button
@@ -427,18 +477,15 @@ git push -u origin main`;
                 <code className="font-mono text-[#F8FAFC]">routeguard-ops-verifier</code> (Public or Private).
               </li>
               <li>
-                Click <strong className="text-[#F8FAFC]">creating a new file</strong> (or{' '}
-                <strong className="text-[#F8FAFC]">Add file → Create new file</strong>).
+                Commit <code className="font-mono text-[#F8FAFC]">main.py</code>,{' '}
+                <code className="font-mono text-[#F8FAFC]">requirements.txt</code>, and{' '}
+                <code className="font-mono text-[#F8FAFC]">runtime.txt</code> to branch{' '}
+                <code className="font-mono text-[#F8FAFC]">main</code> using the tabs below.
               </li>
               <li>
-                Name the file <code className="font-mono text-[#F8FAFC]">main.py</code>, click{' '}
-                <strong className="text-[#F8FAFC]">Copy main.py</strong> below, paste, and commit to{' '}
-                <code className="font-mono text-[#F8FAFC]">main</code>.
-              </li>
-              <li>
-                Repeat <strong className="text-[#F8FAFC]">Add file → Create new file</strong> for{' '}
-                <code className="font-mono text-[#F8FAFC]">requirements.txt</code> and{' '}
-                <code className="font-mono text-[#F8FAFC]">render.yaml</code>.
+                Optionally add <code className="font-mono text-[#F8FAFC]">render.yaml</code> and{' '}
+                <code className="font-mono text-[#F8FAFC]">Dockerfile</code>, and set your server Gemini API secret in Render env vars so the Python{' '}
+                <code className="font-mono text-[#F8FAFC]">rank_with_gemini</code> node runs natively.
               </li>
             </ol>
           </div>
@@ -457,11 +504,12 @@ git push -u origin main`;
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-1 p-1 bg-[#090B10] border border-white/[0.08] rounded-md">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-[#090B10] border border-white/[0.08] rounded-md">
             {(
               [
                 ['mainPy', 'main.py'],
                 ['requirementsTxt', 'requirements.txt'],
+                ['runtimeTxt', 'runtime.txt'],
                 ['renderYaml', 'render.yaml'],
                 ['dockerfile', 'Dockerfile'],
               ] as const
@@ -489,7 +537,7 @@ git push -u origin main`;
                 onChange={(e) => setR1ChecklistDone(e.target.checked)}
                 className="w-4 h-4 accent-[#10B981] rounded cursor-pointer"
               />
-              <span>I committed main.py &amp; requirements.txt to my FastAPI Git repo</span>
+              <span>I committed main.py, requirements.txt &amp; runtime.txt</span>
             </label>
             <CopyButton
               text={activeFileContent}
@@ -498,9 +546,11 @@ git push -u origin main`;
                   ? 'main.py'
                   : activeFileTab === 'requirementsTxt'
                     ? 'requirements.txt'
-                    : activeFileTab === 'renderYaml'
-                      ? 'render.yaml'
-                      : 'Dockerfile'
+                    : activeFileTab === 'runtimeTxt'
+                      ? 'runtime.txt'
+                      : activeFileTab === 'renderYaml'
+                        ? 'render.yaml'
+                        : 'Dockerfile'
               }`}
             />
           </div>
@@ -543,8 +593,8 @@ git push -u origin main`;
             <strong className="text-[#F8FAFC]">Instance Type</strong> to <strong className="text-[#F8FAFC]">Free ($0/month)</strong>.
           </li>
           <li>
-            Enter the exact Build and Start commands below, set Health Check Path to{' '}
-            <code className="font-mono text-[#F8FAFC]">/health</code> (optional), and click{' '}
+            Enter the exact Build and Start commands below, optionally add your server Gemini API secret in Render Environment Variables for native Python ranking, set Health Check Path to{' '}
+            <code className="font-mono text-[#F8FAFC]">/health</code>, and click{' '}
             <strong className="text-[#F8FAFC]">Deploy Web Service</strong>.
           </li>
           <li>
@@ -555,11 +605,10 @@ git push -u origin main`;
         </ol>
 
         <div className="p-3 exec-inset rounded-md text-xs text-[#94A3B8] leading-relaxed">
-          <strong className="text-[#F8FAFC]">Render Python 3.14 Tip:</strong> Render defaults to Python 3.14, so{' '}
-          <code className="font-mono text-[#F8FAFC]">requirements.txt</code> uses{' '}
-          <code className="font-mono text-[#F8FAFC]">pydantic&gt;=2.12.0</code> and{' '}
-          <code className="font-mono text-[#F8FAFC]">uvicorn&gt;=0.32.1</code> to pull prebuilt binary wheels and avoid Rust/maturin compilation errors (alternatively set Render env{' '}
-          <code className="font-mono text-[#F8FAFC]">PYTHON_VERSION=3.12.8</code>).
+          <strong className="text-[#F8FAFC]">Python 3.12.8 Runtime Pin:</strong> Commit{' '}
+          <code className="font-mono text-[#F8FAFC]">runtime.txt</code> (<code className="font-mono text-[#F8FAFC]">python-3.12.8</code>) alongside{' '}
+          <code className="font-mono text-[#F8FAFC]">render.yaml</code> (<code className="font-mono text-[#F8FAFC]">PYTHON_VERSION=3.12.8</code>) so Render builds precompiled wheels for{' '}
+          <code className="font-mono text-[#F8FAFC]">langgraph</code> and <code className="font-mono text-[#F8FAFC]">pydantic</code> without Python 3.14 drift.
         </div>
 
         <div className="p-3.5 exec-inset rounded-md space-y-1.5 text-xs text-[#94A3B8]">
@@ -626,30 +675,42 @@ git push -u origin main`;
         <ResultCard result={stepResults.r2} passLabel="VERIFIED" failLabel="FAILED" />
       </section>
 
-      {/* Step R3 — Wire BACKEND_VERIFIER_URL & Test Live /verify */}
+      {/* Step R3 — Wire BACKEND_VERIFIER_URL & Test Live /verify + E2E Roundtrip */}
       <section id="setup-step-r3" className="exec-card rounded-lg p-6 space-y-4 scroll-mt-28">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-xs font-mono text-[#38BDF8]">
               <Link2 className="w-4 h-4" />
-              <span>Step R3 · Server Environment Secret</span>
+              <span>Step R3 · Server Environment Secret &amp; LangGraph E2E Roundtrip</span>
             </div>
             <h3 className="text-base font-bold text-[#F8FAFC]">
               Wire BACKEND_VERIFIER_URL &amp; Test Live /verify
             </h3>
             <p className="text-xs text-[#94A3B8] max-w-3xl leading-relaxed">
-              Connect this Express server to your live Render service so verification requests proxy safely without browser CORS issues:
+              Connect this Express server to your live Render service so verification runs and multi-turn{' '}
+              <code className="font-mono text-[#F8FAFC]">interrupt()/Command(resume=...)</code> checkpoints proxy safely without browser CORS issues:
             </p>
           </div>
-          <button
-            type="button"
-            onClick={runR3VerifyProbe}
-            disabled={runningStep === 'r3'}
-            className="h-9 px-4 text-xs font-semibold text-[#090B10] bg-[#10B981] hover:bg-emerald-400 rounded-md inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
-          >
-            <Play className="w-3.5 h-3.5 fill-current" />
-            {runningStep === 'r3' ? 'Probing /verify...' : 'Run Live /verify Probe'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={runR3VerifyProbe}
+              disabled={runningStep === 'r3'}
+              className="h-9 px-4 text-xs font-semibold text-[#090B10] bg-[#10B981] hover:bg-emerald-400 rounded-md inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              {runningStep === 'r3' ? 'Probing /verify...' : 'Run Live /verify Probe'}
+            </button>
+            <button
+              type="button"
+              onClick={runR3RoundtripProbe}
+              disabled={runningRoundtrip}
+              className="h-9 px-4 text-xs font-semibold text-[#F8FAFC] bg-[#161B26] hover:bg-white/10 border border-white/15 rounded-md inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-60"
+            >
+              <Play className="w-3.5 h-3.5 text-[#FBBF24]" />
+              {runningRoundtrip ? 'Running E2E Roundtrip...' : 'Run Live E2E LangGraph Roundtrip'}
+            </button>
+          </div>
         </div>
 
         <ol className="p-4 exec-inset rounded-md list-decimal list-inside space-y-1.5 text-xs text-[#94A3B8] leading-relaxed">
@@ -663,9 +724,9 @@ git push -u origin main`;
             <code className="font-mono text-[#F8FAFC]">https://routeguard-ops-verifier.onrender.com</code>).
           </li>
           <li>
-            Click <strong className="text-[#F8FAFC]">Wake / Check Backend</strong> in the header if needed, then click{' '}
-            <strong className="text-[#F8FAFC]">Run Live /verify Probe</strong> to test the live{' '}
-            <code className="font-mono text-[#F8FAFC]">POST /verify</code> response.
+            Click <strong className="text-[#F8FAFC]">Run Live /verify Probe</strong> to pass Step R3, and click{' '}
+            <strong className="text-[#F8FAFC]">Run Live E2E LangGraph Roundtrip</strong> to verify real{' '}
+            <code className="font-mono text-[#F8FAFC]">/verify → interrupt() → /hitl/resume → VERIFIED</code> checkpoint persistence end-to-end.
           </li>
         </ol>
 
@@ -679,12 +740,13 @@ git push -u origin main`;
             </span>
           </div>
           <span className="text-[11px] text-[#94A3B8]">
-            Sends the Double-Booked Safari Lodge itinerary to{' '}
-            <code className="font-mono text-[#F8FAFC]">POST /api/setup/probe-verify</code>
+            Probes <code className="font-mono text-[#F8FAFC]">/api/setup/probe-verify</code> &amp;{' '}
+            <code className="font-mono text-[#F8FAFC]">/api/setup/probe-langgraph-roundtrip</code>
           </span>
         </div>
 
         <ResultCard result={stepResults.r3} />
+        <ResultCard result={roundtripResult} passLabel="ROUNDTRIP PASS" failLabel="ROUNDTRIP FAIL" />
       </section>
 
       {/* Step C1 — Run Multi-Scenario Failure Evals in Google Colab */}
@@ -779,7 +841,7 @@ git push -u origin main`;
               Test Live POST /evals Endpoint (Render or Optional Colab Tunnel)
             </h3>
             <p className="text-xs text-[#94A3B8] max-w-3xl leading-relaxed">
-              Test the 6-case live <code className="font-mono text-[#F8FAFC]">POST /evals</code> suite on your Render service—or optionally expose a temporary HTTPS tunnel from a Colab notebook before pushing edits to GitHub.
+              Test the 9-case live <code className="font-mono text-[#F8FAFC]">POST /evals</code> suite (including adversarial hallucination, prompt-injection, and cyclical HITL roundtrip evals) on your Render service—or optionally expose a temporary HTTPS tunnel from Colab.
             </p>
           </div>
           <CopyButton text={colabTunnelSnippet} label="Copy Tunnel Commands" />

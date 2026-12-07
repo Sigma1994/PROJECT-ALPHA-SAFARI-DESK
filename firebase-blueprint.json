@@ -294,6 +294,20 @@
         "stepLogs": {
           "type": "array"
         },
+        "threadId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "orchestratorEngine": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "graphPath": {
+          "type": "array"
+        },
+        "checkpointPaused": {
+          "type": "boolean"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

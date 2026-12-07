@@ -63,20 +63,37 @@ export function TopControlBar({
 }: TopControlBarProps) {
   const { user, profile, isAdmin, authBusy, signInWithGoogle, signOutUser } = useAuth();
 
+  const isOutdatedBackend =
+    backendHealth.state === 'CONNECTED' &&
+    backendHealth.deploySync?.status === 'OUTDATED_BACKEND';
+
   const healthBadge =
     backendHealth.state === 'CONNECTED'
-      ? {
-          label: `Backend · ${backendHealth.latencyMs ?? 0} ms`,
-          classes: 'text-[#10B981] bg-[#10B981]/10 border-[#10B981]/25',
-        }
+      ? isOutdatedBackend
+        ? {
+            label: `Backend · Update R1 (${backendHealth.latencyMs ?? 0} ms)`,
+            classes: 'text-[#FBBF24] bg-[#F59E0B]/10 border-[#F59E0B]/30',
+            title:
+              backendHealth.deploySync?.message ??
+              'External backend needs Step R1 main.py + requirements.txt + runtime.txt update.',
+          }
+        : {
+            label: `Backend · ${backendHealth.latencyMs ?? 0} ms`,
+            classes: 'text-[#10B981] bg-[#10B981]/10 border-[#10B981]/25',
+            title:
+              backendHealth.deploySync?.message ??
+              'External LangGraph FastAPI backend connected.',
+          }
       : backendHealth.state === 'UNCONFIGURED'
         ? {
             label: 'Awaiting Backend',
             classes: 'text-[#FBBF24] bg-[#F59E0B]/10 border-[#F59E0B]/25',
+            title: 'Set BACKEND_VERIFIER_URL in Secrets after deploying Step R1/R2.',
           }
         : {
             label: `Disconnected${backendHealth.httpStatus ? ` (${backendHealth.httpStatus})` : ''}`,
             classes: 'text-[#F43F5E] bg-[#F43F5E]/10 border-[#F43F5E]/25',
+            title: backendHealth.error ?? 'External backend unreachable.',
           };
 
   return (
@@ -269,6 +286,7 @@ export function TopControlBar({
 
         <div className="flex flex-wrap items-center gap-2">
           <span
+            title={healthBadge.title}
             className={`inline-flex items-center h-8 px-2.5 rounded-md border text-xs font-medium tabular-nums whitespace-nowrap ${healthBadge.classes}`}
           >
             {healthBadge.label}

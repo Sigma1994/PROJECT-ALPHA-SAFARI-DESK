@@ -134,7 +134,9 @@ service cloud.firestore {
           'runId', 'ownerId', 'ownerEmail', 'scenarioId', 'scenarioName',
           'status', 'riskScore', 'backendLatencyMs', 'violationCount',
           'proposalCount', 'totalRateUsd', 'exposedUsd', 'legs',
-          'violations', 'proposals', 'stepLogs', 'createdAt', 'updatedAt'
+          'violations', 'proposals', 'stepLogs',
+          'threadId', 'orchestratorEngine', 'graphPath', 'checkpointPaused',
+          'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.runId) &&
         isValidId(data.ownerId) &&
@@ -155,6 +157,10 @@ service cloud.firestore {
         data.violations is list && data.violations.size() <= 50 && (data.violations.size() == 0 || data.violations[0] is map) &&
         data.proposals is list && data.proposals.size() <= 50 && (data.proposals.size() == 0 || data.proposals[0] is map) &&
         data.stepLogs is list && data.stepLogs.size() <= 50 && (data.stepLogs.size() == 0 || data.stepLogs[0] is map) &&
+        (!('threadId' in data) || (data.threadId is string && data.threadId.size() <= 128)) &&
+        (!('orchestratorEngine' in data) || (data.orchestratorEngine is string && data.orchestratorEngine.size() <= 64)) &&
+        (!('graphPath' in data) || (data.graphPath is list && data.graphPath.size() <= 40 && (data.graphPath.size() == 0 || data.graphPath[0] is string))) &&
+        (!('checkpointPaused' in data) || data.checkpointPaused is bool) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -337,7 +343,9 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'riskScore', 'backendLatencyMs', 'violationCount',
               'proposalCount', 'totalRateUsd', 'exposedUsd', 'legs',
-              'violations', 'proposals', 'stepLogs', 'updatedAt'
+              'violations', 'proposals', 'stepLogs',
+              'threadId', 'orchestratorEngine', 'graphPath', 'checkpointPaused',
+              'updatedAt'
             ])
           ) ||
           isAdmin()

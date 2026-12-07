@@ -432,6 +432,10 @@ export async function persistVerificationRun(params: {
   violations: ConstraintViolation[];
   proposals: ResolutionProposal[];
   stepLogs: AgentStepLog[];
+  threadId?: string;
+  orchestratorEngine?: string;
+  graphPath?: string[];
+  checkpointPaused?: boolean;
 }): Promise<void> {
   const safeRunId = sanitizeId(params.runId);
   const path = `verificationRuns/${safeRunId}`;
@@ -447,6 +451,20 @@ export async function persistVerificationRun(params: {
 
     const clampedRisk = Math.max(0, Math.min(100, Number(params.riskScore) || 0));
     const clampedLatency = Math.max(0, Math.min(120000, Number(params.backendLatencyMs) || 0));
+    const lgMeta = {
+      ...(typeof params.threadId === 'string' && params.threadId.trim()
+        ? { threadId: params.threadId.trim().slice(0, 128) }
+        : {}),
+      ...(typeof params.orchestratorEngine === 'string' && params.orchestratorEngine.trim()
+        ? { orchestratorEngine: params.orchestratorEngine.trim().slice(0, 64) }
+        : {}),
+      ...(Array.isArray(params.graphPath)
+        ? { graphPath: params.graphPath.slice(0, 40).map((n) => String(n).slice(0, 64)) }
+        : {}),
+      ...(typeof params.checkpointPaused === 'boolean'
+        ? { checkpointPaused: params.checkpointPaused }
+        : {}),
+    };
 
     if (!existingSnap.exists()) {
       await setDoc(ref, {
@@ -466,6 +484,7 @@ export async function persistVerificationRun(params: {
         violations: clean.violations,
         proposals: clean.proposals,
         stepLogs: clean.stepLogs,
+        ...lgMeta,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -482,6 +501,7 @@ export async function persistVerificationRun(params: {
         violations: clean.violations,
         proposals: clean.proposals,
         stepLogs: clean.stepLogs,
+        ...lgMeta,
         updatedAt: serverTimestamp(),
       });
     }
@@ -507,6 +527,10 @@ export async function recordDecisionLogBatch(params: {
   violations: ConstraintViolation[];
   proposals: ResolutionProposal[];
   stepLogs: AgentStepLog[];
+  threadId?: string;
+  orchestratorEngine?: string;
+  graphPath?: string[];
+  checkpointPaused?: boolean;
 }): Promise<void> {
   const safeRunId = sanitizeId(params.runId);
   const safeLogId = sanitizeId(`LOG-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`);
@@ -524,6 +548,20 @@ export async function recordDecisionLogBatch(params: {
     const clampedRisk = Math.max(0, Math.min(100, Number(params.riskScore) || 0));
     const clampedLatency = Math.max(0, Math.min(120000, Number(params.backendLatencyMs) || 0));
     const safeEmail = (params.actorEmail || `${params.actorUid}@user.local`).slice(0, 200);
+    const lgMeta = {
+      ...(typeof params.threadId === 'string' && params.threadId.trim()
+        ? { threadId: params.threadId.trim().slice(0, 128) }
+        : {}),
+      ...(typeof params.orchestratorEngine === 'string' && params.orchestratorEngine.trim()
+        ? { orchestratorEngine: params.orchestratorEngine.trim().slice(0, 64) }
+        : {}),
+      ...(Array.isArray(params.graphPath)
+        ? { graphPath: params.graphPath.slice(0, 40).map((n) => String(n).slice(0, 64)) }
+        : {}),
+      ...(typeof params.checkpointPaused === 'boolean'
+        ? { checkpointPaused: params.checkpointPaused }
+        : {}),
+    };
 
     const batch = writeBatch(db);
     if (!runSnap.exists()) {
@@ -544,6 +582,7 @@ export async function recordDecisionLogBatch(params: {
         violations: clean.violations,
         proposals: clean.proposals,
         stepLogs: clean.stepLogs,
+        ...lgMeta,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -560,6 +599,7 @@ export async function recordDecisionLogBatch(params: {
         violations: clean.violations,
         proposals: clean.proposals,
         stepLogs: clean.stepLogs,
+        ...lgMeta,
         updatedAt: serverTimestamp(),
       });
     }
@@ -617,6 +657,12 @@ export async function loadVerificationRuns(
           ? (data.proposals as ResolutionProposal[])
           : [],
         stepLogs: Array.isArray(data.stepLogs) ? (data.stepLogs as AgentStepLog[]) : [],
+        threadId: typeof data.threadId === 'string' ? data.threadId : undefined,
+        orchestratorEngine:
+          typeof data.orchestratorEngine === 'string' ? data.orchestratorEngine : undefined,
+        graphPath: Array.isArray(data.graphPath) ? data.graphPath.map(String) : undefined,
+        checkpointPaused:
+          typeof data.checkpointPaused === 'boolean' ? data.checkpointPaused : undefined,
         createdAtIso: timestampToIso(data.createdAt),
         updatedAtIso: timestampToIso(data.updatedAt),
       };

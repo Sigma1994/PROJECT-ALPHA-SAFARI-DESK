@@ -12,7 +12,9 @@ import {
   STARTER_COLAB_SCRIPT,
   STARTER_DOCKERFILE,
   STARTER_MAIN_PY,
+  STARTER_RENDER_YAML,
   STARTER_REQUIREMENTS_TXT,
+  STARTER_RUNTIME_TXT,
   validateExternalBackendUrl,
 } from '../src/server/backendContract';
 
@@ -92,6 +94,10 @@ test('Payload normalizers handle snake_case & reject invalid schemas', () => {
           duration_ms: 2,
         },
       ],
+      orchestrator_engine: 'langgraph-stategraph',
+      thread_id: 'rg-thread-snake',
+      graph_path: ['entry_router', 'parse_legs', 'verify_suppliers', 'hitl_gate'],
+      checkpoint_paused: true,
     },
     'FALLBACK',
     legs,
@@ -101,6 +107,10 @@ test('Payload normalizers handle snake_case & reject invalid schemas', () => {
   assert.equal(normalized.runId, 'RG-SNAKE');
   assert.equal(normalized.backendLatencyMs, 42);
   assert.equal(normalized.riskScore, 70);
+  assert.equal(normalized.orchestratorEngine, 'langgraph-stategraph');
+  assert.equal(normalized.threadId, 'rg-thread-snake');
+  assert.deepEqual(normalized.graphPath, ['entry_router', 'parse_legs', 'verify_suppliers', 'hitl_gate']);
+  assert.equal(normalized.checkpointPaused, true);
   assert.equal(normalized.violations[0].ruleCode, 'DOUBLE_BOOKED_SUPPLIER');
   assert.equal(normalized.violations[0].severity, 'CRITICAL');
   assert.equal(normalized.proposals[0].proposedSupplierId, 'SUP_MARA_GOVERNORS');
@@ -108,12 +118,33 @@ test('Payload normalizers handle snake_case & reject invalid schemas', () => {
   assert.equal(normalizeRoleName('operator sign-off'), 'Operator Sign-Off');
 });
 
-test('Python FastAPI starter contract & Colab script compile and execute cleanly', () => {
+test('Python FastAPI + LangGraph starter contract & Colab script compile and execute cleanly', () => {
   assert.ok(STARTER_REQUIREMENTS_TXT.includes('pydantic>=2.12.0'));
+  assert.ok(STARTER_REQUIREMENTS_TXT.includes('langgraph>='));
+  assert.ok(STARTER_REQUIREMENTS_TXT.includes('langchain-core>='));
+  assert.ok(STARTER_RUNTIME_TXT.includes('python-3.12'));
+  assert.ok(STARTER_RENDER_YAML.includes('PYTHON_VERSION'));
+  assert.ok(STARTER_MAIN_PY.includes('version="2.1.0"'));
+  assert.ok(STARTER_MAIN_PY.includes('StateGraph'));
+  assert.ok(STARTER_MAIN_PY.includes('SqlitePersistentSaver'));
+  assert.ok(STARTER_MAIN_PY.includes('LANGGRAPH_CHECKPOINT_DB'));
+  assert.ok(STARTER_MAIN_PY.includes('guardrail_sanitize_model_ranking'));
+  assert.ok(STARTER_MAIN_PY.includes('EVAL-07'));
+  assert.ok(STARTER_MAIN_PY.includes('EVAL-08'));
+  assert.ok(STARTER_MAIN_PY.includes('EVAL-09'));
+  assert.ok(STARTER_MAIN_PY.includes('interrupt('));
+  assert.ok(STARTER_MAIN_PY.includes('Command('));
+  assert.ok(STARTER_MAIN_PY.includes('route_after_adjudication'));
+  assert.ok(STARTER_MAIN_PY.includes('route_ranking_mode'));
+  assert.ok(STARTER_MAIN_PY.includes('route_after_hitl'));
+  assert.ok(STARTER_MAIN_PY.includes('apply_proposal'));
   assert.ok(STARTER_MAIN_PY.includes('class RuleConfigModel'));
   assert.ok(STARTER_MAIN_PY.includes('class SupplierOverrideModel'));
   assert.ok(STARTER_MAIN_PY.includes('verificationMode'));
   assert.ok(STARTER_MAIN_PY.includes('rank_proposals_with_gemini'));
+  assert.ok(STARTER_MAIN_PY.includes('"checkpointStore"'));
+  assert.ok(STARTER_MAIN_PY.includes('"geminiNodeReady"'));
+  assert.ok(STARTER_MAIN_PY.includes('"evalCasesCount"'));
   assert.ok(STARTER_MAIN_PY.includes('"edges"'));
   assert.ok(STARTER_MAIN_PY.includes('"legHoldStatuses"'));
   assert.ok(STARTER_MAIN_PY.includes('class SupplierAdapter'));
@@ -123,6 +154,7 @@ test('Python FastAPI starter contract & Colab script compile and execute cleanly
   assert.ok(STARTER_MAIN_PY.includes('releaseHold'));
   assert.ok(STARTER_MAIN_PY.includes('@app.get("/health")'));
   assert.ok(STARTER_MAIN_PY.includes('@app.post("/verify")'));
+  assert.ok(STARTER_MAIN_PY.includes('@app.post("/hitl/resume")'));
   assert.ok(STARTER_MAIN_PY.includes('@app.post("/evals")'));
   assert.ok(STARTER_MAIN_PY.includes('@app.post("/adapter/{action}")'));
   assert.ok(STARTER_DOCKERFILE.includes('uvicorn main:app'));
@@ -133,6 +165,37 @@ test('Python FastAPI starter contract & Colab script compile and execute cleanly
 
   const pyCompile = spawnSync('python3', ['-m', 'py_compile', mainPyPath], { encoding: 'utf8' });
   assert.equal(pyCompile.status, 0, `py_compile failed: ${pyCompile.stderr}`);
+
+  // Execute extracted guardrail_sanitize_model_ranking from main.py to verify hallucination rejection
+  const guardrailTestPy = `
+import ast, json
+from typing import Any, Dict, List
+with open(${JSON.stringify(mainPyPath)}, 'r', encoding='utf-8') as f:
+    src = f.read()
+tree = ast.parse(src)
+fn_node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'guardrail_sanitize_model_ranking')
+mod = ast.Module(body=[fn_node], type_ignores=[])
+ns = {'Any': Any, 'Dict': Dict, 'List': List}
+exec(compile(mod, filename='<guardrail>', mode='exec'), ns)
+res = ns['guardrail_sanitize_model_ranking'](
+    {'recommendedProposalId': 'PROP-HALLUCINATED-999', 'rankedOptionIds': ['PROP-HALLUCINATED-999', 'PROP-VALID-1'], 'confidenceScore': 95},
+    [{'id': 'PROP-VALID-1'}, {'id': 'PROP-VALID-2'}],
+    12,
+    'gemini-4-hydrogen'
+)
+print(json.dumps(res))
+`;
+  const guardrailOut = execFileSync('python3', ['-c', guardrailTestPy], { encoding: 'utf8' });
+  const parsedGuardrail = JSON.parse(guardrailOut) as {
+    recommendedProposalId: string;
+    rankedOptionIds: string[];
+    guardrailBlockedHallucination: boolean;
+    blockedHallucinatedIds: string[];
+  };
+  assert.equal(parsedGuardrail.guardrailBlockedHallucination, true);
+  assert.ok(parsedGuardrail.blockedHallucinatedIds.includes('PROP-HALLUCINATED-999'));
+  assert.equal(parsedGuardrail.recommendedProposalId, 'PROP-VALID-1');
+  assert.deepEqual(parsedGuardrail.rankedOptionIds, ['PROP-VALID-1', 'PROP-VALID-2']);
 
   const colabOutput = execFileSync('python3', ['-c', STARTER_COLAB_SCRIPT], { encoding: 'utf8' });
   const parsedColab = JSON.parse(colabOutput) as {
@@ -164,6 +227,10 @@ test('Firestore rules & config enforce Eight Pillars & RBAC invariants', () => {
   assert.ok(rulesText.includes('match /quotes/{quoteId}'));
   assert.ok(rulesText.includes('isValidTripRequest'));
   assert.ok(rulesText.includes('isValidShareableQuote'));
+  assert.ok(rulesText.includes("'threadId'"));
+  assert.ok(rulesText.includes("'orchestratorEngine'"));
+  assert.ok(rulesText.includes("'graphPath'"));
+  assert.ok(rulesText.includes("'checkpointPaused'"));
 
   const fbConfig = JSON.parse(
     fs.readFileSync(path.join(ROOT, 'firebase-applet-config.json'), 'utf8')
@@ -346,10 +413,17 @@ test('Live Express API endpoints enforce strict external-backend contract & vali
   const templatesJson = (await templatesRes.json()) as {
     mainPy: string;
     requirementsTxt: string;
+    runtimeTxt?: string;
     dockerfile: string;
   };
   assert.ok(templatesJson.mainPy.includes('RuleConfigModel'));
   assert.ok(templatesJson.mainPy.includes('SupplierAdapter'));
+  assert.ok(templatesJson.mainPy.includes('StateGraph'));
+  assert.ok(templatesJson.mainPy.includes('SqlitePersistentSaver'));
+  assert.ok(templatesJson.mainPy.includes('guardrail_sanitize_model_ranking'));
+  assert.ok(templatesJson.mainPy.includes('@app.post("/hitl/resume")'));
+  assert.ok(templatesJson.requirementsTxt.includes('langgraph>='));
+  assert.ok((templatesJson.runtimeTxt ?? '').includes('python-3.12'));
   assert.ok(templatesJson.dockerfile.includes('uvicorn main:app'));
 
   const schemaUnchecked = await fetch(`${BASE_URL}/api/setup/validate-schema`, {
@@ -366,7 +440,26 @@ test('Live Express API endpoints enforce strict external-backend contract & vali
     body: JSON.stringify({ checklistCompleted: true }),
   });
   assert.equal(schemaChecked.status, 200);
-  assert.equal(((await schemaChecked.json()) as { passed: boolean }).passed, true);
+  const schemaCheckedJson = (await schemaChecked.json()) as {
+    passed: boolean;
+    checks: Array<{ label: string; ok: boolean }>;
+  };
+  assert.equal(schemaCheckedJson.passed, true);
+  assert.ok(
+    schemaCheckedJson.checks.some((c) => c.label.includes('LangGraph StateGraph') && c.ok)
+  );
+
+  // Live E2E LangGraph roundtrip probe route check
+  const roundtripRes = await fetch(`${BASE_URL}/api/setup/probe-langgraph-roundtrip`, {
+    method: 'POST',
+  });
+  if (!healthJson.backendConfigured) {
+    assert.equal(roundtripRes.status, 503);
+  } else {
+    assert.ok([200, 502].includes(roundtripRes.status));
+    const rtJson = (await roundtripRes.json()) as { summary: string };
+    assert.ok(typeof rtJson.summary === 'string' && rtJson.summary.length > 0);
+  }
 
   const ssrfProbe = await fetch(`${BASE_URL}/api/setup/probe-health`, {
     method: 'POST',

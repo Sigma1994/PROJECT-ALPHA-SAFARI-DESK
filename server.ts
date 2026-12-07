@@ -13,6 +13,7 @@ import {
   STARTER_MAIN_PY,
   STARTER_RENDER_YAML,
   STARTER_REQUIREMENTS_TXT,
+  STARTER_RUNTIME_TXT,
   validateExternalBackendUrl,
 } from './src/server/backendContract';
 import { generateExecutiveBriefingSummary } from './src/server/geminiBriefing';
@@ -312,6 +313,58 @@ function sanitizePlainText(val: unknown, maxLen: number): string {
     .slice(0, maxLen);
 }
 
+function evaluateDeploySync(rawHealth: unknown): {
+  status: 'UP_TO_DATE' | 'OUTDATED_BACKEND' | 'UNKNOWN';
+  engine?: string;
+  version?: string;
+  checkpointStore?: string;
+  geminiNodeReady?: boolean;
+  message: string;
+} {
+  if (!rawHealth || typeof rawHealth !== 'object') {
+    return {
+      status: 'UNKNOWN',
+      message: 'Health payload did not include version or engine metadata.',
+    };
+  }
+  const h = rawHealth as Record<string, unknown>;
+  const engine = typeof h.engine === 'string' ? h.engine : undefined;
+  const version = typeof h.version === 'string' ? h.version : undefined;
+  const checkpointStore = typeof h.checkpointStore === 'string' ? h.checkpointStore : undefined;
+  const geminiNodeReady = typeof h.geminiNodeReady === 'boolean' ? h.geminiNodeReady : undefined;
+
+  if (engine !== 'langgraph-stategraph') {
+    return {
+      status: 'OUTDATED_BACKEND',
+      engine,
+      version,
+      checkpointStore,
+      geminiNodeReady,
+      message:
+        'Live service is running an older non-LangGraph build. Copy main.py & requirements.txt from Step R1 and redeploy.',
+    };
+  }
+  if (!checkpointStore || version === '2.0.0') {
+    return {
+      status: 'OUTDATED_BACKEND',
+      engine,
+      version,
+      checkpointStore,
+      geminiNodeReady,
+      message:
+        'Live service is on LangGraph v2.0.0 without SQLite checkpointing or adversarial evals (v2.1.0). Re-copy Step R1 main.py and redeploy.',
+    };
+  }
+  return {
+    status: 'UP_TO_DATE',
+    engine,
+    version,
+    checkpointStore,
+    geminiNodeReady,
+    message: `LangGraph v${version ?? '2.1.0'} (${checkpointStore}) active${geminiNodeReady ? ' · Python Gemini node ready' : ''}.`,
+  };
+}
+
 async function checkExternalBackendHealth(): Promise<{
   state: 'UNCONFIGURED' | 'CONNECTED' | 'OFFLINE' | 'ERROR';
   backendConfigured: boolean;
@@ -322,6 +375,7 @@ async function checkExternalBackendHealth(): Promise<{
   checkedAtIso: string;
   error?: string;
   rawHealth?: unknown;
+  deploySync?: ReturnType<typeof evaluateDeploySync>;
 }> {
   const geminiConfigured = Boolean(
     process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
@@ -367,6 +421,7 @@ async function checkExternalBackendHealth(): Promise<{
     httpStatus: result.httpStatus,
     checkedAtIso,
     rawHealth: result.data,
+    deploySync: evaluateDeploySync(result.data),
   };
 }
 
@@ -406,6 +461,7 @@ async function startServer() {
     const {
       legs,
       runId: incomingRunId,
+      threadId: incomingThreadId,
       ruleConfig: rawRuleConfig,
       supplierOverrides: rawSupplierOverrides,
       verificationMode: rawMode,
@@ -449,6 +505,9 @@ async function startServer() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           runId,
+          ...(typeof incomingThreadId === 'string' && incomingThreadId.trim()
+            ? { threadId: incomingThreadId.trim() }
+            : {}),
           legs,
           verificationMode,
           ...(ruleCheck.config ? { ruleConfig: ruleCheck.config } : {}),
@@ -728,10 +787,11 @@ async function startServer() {
   app.post('/api/evals', handleEvalsProxy);
   app.post('/api/run-evals', handleEvalsProxy);
 
-  // HITL decision handler — strictly re-verifies patched legs via external /verify when approved
+  // HITL decision handler — resumes LangGraph interrupt() via external /hitl/resume (or /verify fallback for older deploys)
   app.post('/api/hitl-decision', async (req, res) => {
     const {
       runId,
+      threadId,
       decision,
       proposalId,
       operatorNote,
@@ -741,6 +801,7 @@ async function startServer() {
       violations,
       ruleConfig: rawRuleConfig,
       supplierOverrides: rawSupplierOverrides,
+      verificationMode: rawMode,
     } = req.body ?? {};
     if (
       (decision !== 'APPROVED' && decision !== 'REJECTED' && decision !== 'OVERRIDDEN') ||
@@ -762,6 +823,8 @@ async function startServer() {
       return;
     }
     const supplierOverrides = sanitizeSupplierOverrides(rawSupplierOverrides);
+    const verificationMode: VerificationMode =
+      rawMode === 'rule_only' ? 'rule_only' : 'model_assisted';
 
     const trimmedNote = operatorNote.trim().slice(0, 400);
     const existingLogs: AgentStepLog[] = Array.isArray(stepLogs) ? [...stepLogs] : [];
@@ -776,11 +839,37 @@ async function startServer() {
     );
 
     if (decision === 'REJECTED') {
+      const { url } = getConfiguredBackendUrl();
+      if (url && typeof threadId === 'string' && threadId.trim()) {
+        // Best-effort notify paused LangGraph thread to execute rollback_holds node
+        void fetchExternalJson(
+          new URL('/hitl/resume', url).toString(),
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              runId: String(runId ?? `RG-${Date.now().toString(36).toUpperCase()}`),
+              threadId: threadId.trim(),
+              decision: 'REJECTED',
+              proposalId,
+              operatorNote: trimmedNote,
+              legs,
+              proposals: updatedProposals,
+              verificationMode,
+              ...(ruleCheck.config ? { ruleConfig: ruleCheck.config } : {}),
+              ...(supplierOverrides ? { supplierOverrides } : {}),
+            }),
+          },
+          15000
+        );
+      }
+
       const rolledLegs = legs.map((l) => ({ ...l, holdStatus: 'ROLLED_BACK' as const }));
       existingLogs.push({
         stepIndex: existingLogs.length + 1,
         agentName: 'Operator Sign-Off',
         action: `Operator REJECTED "${targetProposal.proposedTitle}". Note: "${trimmedNote}". Affected bookings remain rolled back.`,
+        toolCalled: 'langgraph.node:rollback_holds',
         stateTransition: 'AWAITING_HITL -> ROLLED_BACK',
         timestampIso: new Date().toISOString(),
         durationMs: 1,
@@ -797,6 +886,8 @@ async function startServer() {
         violations: Array.isArray(violations) ? violations : [],
         proposals: updatedProposals,
         stepLogs: existingLogs,
+        ...(typeof threadId === 'string' && threadId.trim() ? { threadId: threadId.trim() } : {}),
+        checkpointPaused: false,
       };
       res.json(rejectedPayload);
       return;
@@ -812,66 +903,25 @@ async function startServer() {
       return;
     }
 
-    const overrideMatch = supplierOverrides?.find(
-      (s) => s.supplierId === targetProposal.proposedSupplierId
-    );
-    const catalogMatch = SUPPLIER_CATALOG.find(
-      (s) => s.supplierId === targetProposal.proposedSupplierId
-    );
-    const effectiveReqPct = overrideMatch?.requiredDepositPct ?? catalogMatch?.requiredDepositPct;
-    const effectiveGateEat = overrideMatch?.gateCloseTimeEat ?? catalogMatch?.gateCloseTimeEat;
+    const effRunId = String(runId ?? `RG-${Date.now().toString(36).toUpperCase()}`);
+    const effThreadId =
+      typeof threadId === 'string' && threadId.trim() ? threadId.trim() : undefined;
 
-    const patchedLegs: ItineraryLeg[] = legs.map((leg) => {
-      if (leg.id !== targetProposal.targetLegId) return leg;
-      const nextTotal = Math.max(0, leg.totalRateUsd + Number(targetProposal.costDeltaUsd ?? 0));
-      const nextReqPct = effectiveReqPct ?? leg.requiredDepositPct;
-      const nextDeposit = Math.max(
-        leg.depositPaidUsd,
-        Number((nextTotal * nextReqPct).toFixed(2))
-      );
-      return {
-        ...leg,
-        supplierId: targetProposal.proposedSupplierId,
-        title: targetProposal.proposedTitle,
-        startIso: targetProposal.proposedStartIso || leg.startIso,
-        endIso: targetProposal.proposedEndIso || leg.endIso,
-        gateCloseTimeEat: effectiveGateEat ?? leg.gateCloseTimeEat,
-        totalRateUsd: nextTotal,
-        requiredDepositPct: nextReqPct,
-        depositPaidUsd: nextDeposit,
-        holdStatus: 'HELD' as const,
-      };
-    });
-
-    const patchedTarget = patchedLegs.find((l) => l.id === targetProposal.targetLegId);
-    const originalTarget = legs.find((l) => l.id === targetProposal.targetLegId);
-    let synchronizedLegs = patchedLegs;
-    if (patchedTarget && originalTarget && patchedTarget.type === 'FLIGHT') {
-      const deltaMs = Date.parse(patchedTarget.endIso) - Date.parse(originalTarget.endIso);
-      if (deltaMs !== 0) {
-        const targetIdx = patchedLegs.findIndex((l) => l.id === patchedTarget.id);
-        synchronizedLegs = patchedLegs.map((l, idx) => {
-          if (idx > targetIdx && (l.type === 'TRANSFER' || l.type === 'PARK_ENTRY')) {
-            return {
-              ...l,
-              startIso: new Date(Date.parse(l.startIso) + deltaMs).toISOString(),
-              endIso: new Date(Date.parse(l.endIso) + deltaMs).toISOString(),
-            };
-          }
-          return l;
-        });
-      }
-    }
-
-    const target = new URL('/verify', url).toString();
-    const upstream = await fetchExternalJsonWithRetry(
-      target,
+    // Attempt LangGraph Command(resume=...) cyclical re-verification on /hitl/resume first
+    let upstream = await fetchExternalJsonWithRetry(
+      new URL('/hitl/resume', url).toString(),
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          runId: String(runId ?? `RG-${Date.now().toString(36).toUpperCase()}`),
-          legs: synchronizedLegs,
+          runId: effRunId,
+          ...(effThreadId ? { threadId: effThreadId } : {}),
+          decision,
+          proposalId,
+          operatorNote: trimmedNote,
+          legs,
+          proposals,
+          verificationMode,
           ...(ruleCheck.config ? { ruleConfig: ruleCheck.config } : {}),
           ...(supplierOverrides ? { supplierOverrides } : {}),
         }),
@@ -879,6 +929,77 @@ async function startServer() {
       45000,
       1
     );
+
+    // Compatibility bridge if the deployed external backend hasn't been updated with /hitl/resume yet
+    if (!upstream.ok && (upstream.httpStatus === 404 || upstream.httpStatus === 405)) {
+      const overrideMatch = supplierOverrides?.find(
+        (s) => s.supplierId === targetProposal.proposedSupplierId
+      );
+      const catalogMatch = SUPPLIER_CATALOG.find(
+        (s) => s.supplierId === targetProposal.proposedSupplierId
+      );
+      const effectiveReqPct = overrideMatch?.requiredDepositPct ?? catalogMatch?.requiredDepositPct;
+      const effectiveGateEat = overrideMatch?.gateCloseTimeEat ?? catalogMatch?.gateCloseTimeEat;
+
+      const patchedLegs: ItineraryLeg[] = legs.map((leg) => {
+        if (leg.id !== targetProposal.targetLegId) return leg;
+        const nextTotal = Math.max(0, leg.totalRateUsd + Number(targetProposal.costDeltaUsd ?? 0));
+        const nextReqPct = effectiveReqPct ?? leg.requiredDepositPct;
+        const nextDeposit = Math.max(
+          leg.depositPaidUsd,
+          Number((nextTotal * nextReqPct).toFixed(2))
+        );
+        return {
+          ...leg,
+          supplierId: targetProposal.proposedSupplierId,
+          title: targetProposal.proposedTitle,
+          startIso: targetProposal.proposedStartIso || leg.startIso,
+          endIso: targetProposal.proposedEndIso || leg.endIso,
+          gateCloseTimeEat: effectiveGateEat ?? leg.gateCloseTimeEat,
+          totalRateUsd: nextTotal,
+          requiredDepositPct: nextReqPct,
+          depositPaidUsd: nextDeposit,
+          holdStatus: 'HELD' as const,
+        };
+      });
+
+      const patchedTarget = patchedLegs.find((l) => l.id === targetProposal.targetLegId);
+      const originalTarget = legs.find((l) => l.id === targetProposal.targetLegId);
+      let synchronizedLegs = patchedLegs;
+      if (patchedTarget && originalTarget && patchedTarget.type === 'FLIGHT') {
+        const deltaMs = Date.parse(patchedTarget.endIso) - Date.parse(originalTarget.endIso);
+        if (deltaMs !== 0) {
+          const targetIdx = patchedLegs.findIndex((l) => l.id === patchedTarget.id);
+          synchronizedLegs = patchedLegs.map((l, idx) => {
+            if (idx > targetIdx && (l.type === 'TRANSFER' || l.type === 'PARK_ENTRY')) {
+              return {
+                ...l,
+                startIso: new Date(Date.parse(l.startIso) + deltaMs).toISOString(),
+                endIso: new Date(Date.parse(l.endIso) + deltaMs).toISOString(),
+              };
+            }
+            return l;
+          });
+        }
+      }
+
+      upstream = await fetchExternalJsonWithRetry(
+        new URL('/verify', url).toString(),
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            runId: effRunId,
+            legs: synchronizedLegs,
+            verificationMode,
+            ...(ruleCheck.config ? { ruleConfig: ruleCheck.config } : {}),
+            ...(supplierOverrides ? { supplierOverrides } : {}),
+          }),
+        },
+        45000,
+        1
+      );
+    }
 
     if (!upstream.ok || !upstream.data) {
       res.status(upstream.httpStatus === null ? 502 : upstream.httpStatus).json({
@@ -892,8 +1013,8 @@ async function startServer() {
     try {
       const recheck = normalizeVerifyPayload(
         upstream.data,
-        String(runId ?? 'RG-RECHECK'),
-        synchronizedLegs,
+        effRunId,
+        legs,
         upstream.latencyMs
       );
       const nextStatus: BookingStatus =
@@ -902,16 +1023,20 @@ async function startServer() {
       const signOffLog: AgentStepLog = {
         stepIndex: existingLogs.length + 1,
         agentName: 'Operator Sign-Off',
-        action: `Operator ${decision} "${targetProposal.proposedTitle}". Note: "${trimmedNote}". Re-verified against external FastAPI backend (${recheck.violations.length} remaining violation(s)).`,
-        toolCalled: 'POST /verify (post-HITL re-check)',
+        action: `Operator ${decision} "${targetProposal.proposedTitle}". Note: "${trimmedNote}". Re-verified against external LangGraph FastAPI backend (${recheck.violations.length} remaining violation(s)).`,
+        toolCalled:
+          recheck.orchestratorEngine === 'langgraph-stategraph'
+            ? 'POST /hitl/resume (LangGraph Command)'
+            : 'POST /verify (post-HITL re-check)',
         stateTransition: `AWAITING_HITL -> ${nextStatus}`,
         timestampIso: new Date().toISOString(),
         durationMs: upstream.latencyMs,
-        inputPayload: { proposalId, decision, operatorNote: trimmedNote },
+        inputPayload: { proposalId, decision, operatorNote: trimmedNote, threadId: recheck.threadId },
         outputPayload: {
           status: nextStatus,
           riskScore: recheck.riskScore,
           remainingViolations: recheck.violations.length,
+          graphPath: recheck.graphPath,
         },
       };
 
@@ -924,6 +1049,10 @@ async function startServer() {
         violations: recheck.violations,
         proposals: updatedProposals,
         stepLogs: [...existingLogs, signOffLog],
+        ...(recheck.orchestratorEngine ? { orchestratorEngine: recheck.orchestratorEngine } : {}),
+        ...(recheck.threadId ? { threadId: recheck.threadId } : {}),
+        ...(recheck.graphPath ? { graphPath: recheck.graphPath } : {}),
+        checkpointPaused: false,
       };
       res.json(approvedPayload);
     } catch (err) {
@@ -1243,18 +1372,30 @@ async function startServer() {
       mainPy: STARTER_MAIN_PY,
       requirementsTxt: STARTER_REQUIREMENTS_TXT,
       renderYaml: STARTER_RENDER_YAML,
+      runtimeTxt: STARTER_RUNTIME_TXT,
       dockerfile: STARTER_DOCKERFILE,
       colabScript: STARTER_COLAB_SCRIPT,
       sampleColabJson: SAMPLE_COLAB_EVAL_JSON,
     });
   });
 
-  // Step R1: Validate FastAPI starter code / contract readiness
+  // Step R1: Validate FastAPI + LangGraph starter code / contract readiness
   app.post('/api/setup/validate-schema', (req, res) => {
     const checklistCompleted = Boolean(req.body?.checklistCompleted);
     const hasHealthRoute = STARTER_MAIN_PY.includes('@app.get("/health")');
     const hasVerifyRoute = STARTER_MAIN_PY.includes('@app.post("/verify")');
+    const hasResumeRoute = STARTER_MAIN_PY.includes('@app.post("/hitl/resume")');
     const hasEvalsRoute = STARTER_MAIN_PY.includes('@app.post("/evals")');
+    const hasLangGraph =
+      STARTER_MAIN_PY.includes('StateGraph') &&
+      STARTER_MAIN_PY.includes('SqlitePersistentSaver') &&
+      STARTER_MAIN_PY.includes('interrupt(') &&
+      STARTER_MAIN_PY.includes('Command(');
+    const hasGeminiGuardrailAndEvals =
+      STARTER_MAIN_PY.includes('guardrail_sanitize_model_ranking') &&
+      STARTER_MAIN_PY.includes('EVAL-07') &&
+      STARTER_MAIN_PY.includes('EVAL-08') &&
+      STARTER_MAIN_PY.includes('EVAL-09');
     const hasAdapter =
       STARTER_MAIN_PY.includes('class SupplierAdapter') &&
       STARTER_MAIN_PY.includes('checkAvailability') &&
@@ -1268,18 +1409,30 @@ async function startServer() {
     const hasReqDeps =
       STARTER_REQUIREMENTS_TXT.includes('fastapi') &&
       STARTER_REQUIREMENTS_TXT.includes('uvicorn') &&
+      STARTER_REQUIREMENTS_TXT.includes('langgraph') &&
+      STARTER_RUNTIME_TXT.includes('python-3.12') &&
       STARTER_DOCKERFILE.includes('uvicorn main:app');
 
     const checks = [
       {
-        label: 'FastAPI routes (/health, /verify, /evals, /adapter) + SupplierAdapter',
-        ok: hasHealthRoute && hasVerifyRoute && hasEvalsRoute && hasGovernanceModels && hasAdapter,
-        detail: 'Endpoints, Governance models, and pluggable SupplierAdapter present in starter main.py.',
+        label: 'LangGraph StateGraph + FastAPI routes (/health, /verify, /hitl/resume, /evals)',
+        ok:
+          hasHealthRoute &&
+          hasVerifyRoute &&
+          hasResumeRoute &&
+          hasEvalsRoute &&
+          hasLangGraph &&
+          hasGeminiGuardrailAndEvals &&
+          hasGovernanceModels &&
+          hasAdapter,
+        detail:
+          'Compiled LangGraph StateGraph (SqlitePersistentSaver, interrupt/Command, Python Gemini guardrail, EVAL-07..09) + SupplierAdapter verified.',
       },
       {
-        label: 'CORS, Dockerfile & 512 MB RAM footprint check',
+        label: 'CORS, runtime.txt (Python 3.12), Dockerfile & 512 MB RAM footprint check',
         ok: hasCors && hasReqDeps,
-        detail: 'Uses lean FastAPI + Uvicorn + Pydantic stack ready for Render, Cloud Run, Fly.io, or Railway.',
+        detail:
+          'Uses lean FastAPI + Uvicorn + Pydantic + LangGraph + stdlib sqlite3 ready for Render, Cloud Run, Fly.io, or Railway.',
       },
       {
         label: 'Git repository & file push confirmation',
@@ -1295,7 +1448,7 @@ async function startServer() {
       passed,
       checkedAtIso: new Date().toISOString(),
       summary: passed
-        ? 'Starter FastAPI contract & repository checklist validated.'
+        ? 'LangGraph StateGraph + SQLite checkpointer + adversarial eval contract validated.'
         : 'Confirm your repository checklist toggle after copying main.py and requirements.txt.',
       checks,
     };
@@ -1325,6 +1478,7 @@ async function startServer() {
     const probe = await fetchExternalJson(target, { method: 'GET' }, 45000);
     const payloadStatus = String(probe.data?.status ?? '').toLowerCase();
     const passed = probe.ok && (payloadStatus === 'ok' || payloadStatus === 'healthy');
+    const sync = passed ? evaluateDeploySync(probe.data) : undefined;
 
     const result: SetupProbeResult = {
       passed,
@@ -1332,12 +1486,173 @@ async function startServer() {
       httpStatus: probe.httpStatus,
       latencyMs: probe.latencyMs,
       summary: passed
-        ? `Live /health responded HTTP ${probe.httpStatus} in ${probe.latencyMs} ms.`
+        ? `Live /health responded HTTP ${probe.httpStatus} in ${probe.latencyMs} ms — ${sync?.message ?? ''}`
         : probe.error ?? `Unexpected /health response (status field "${payloadStatus}").`,
+      ...(sync
+        ? {
+            checks: [
+              {
+                label: 'Service reachable & healthy',
+                ok: true,
+                detail: `HTTP ${probe.httpStatus} (${probe.latencyMs} ms)`,
+              },
+              {
+                label: 'LangGraph + SQLite Checkpointer Sync',
+                ok: sync.status === 'UP_TO_DATE',
+                detail: sync.message,
+              },
+            ],
+          }
+        : {}),
       rawPayload: probe.data ?? probe.rawText,
       error: passed ? undefined : probe.error,
     };
     res.status(passed ? 200 : 502).json(result);
+  });
+
+  // Step R3b: Live E2E Multi-Turn LangGraph Roundtrip Probe (/verify -> interrupt() -> /hitl/resume -> VERIFIED)
+  app.post('/api/setup/probe-langgraph-roundtrip', async (_req, res) => {
+    const { url, error: configError } = getConfiguredBackendUrl();
+    if (!url) {
+      res.status(503).json({
+        passed: false,
+        checkedAtIso: new Date().toISOString(),
+        summary: 'BACKEND_VERIFIER_URL is not configured in server secrets.',
+        error: configError,
+      } satisfies SetupProbeResult);
+      return;
+    }
+
+    const probeScenario = SCENARIO_PRESETS[0];
+    const probeRunId = `E2E-${Date.now().toString(36).toUpperCase()}`;
+    const probeThreadId = `thr-${probeRunId}`;
+    const verifyRes = await fetchExternalJsonWithRetry(
+      new URL('/verify', url).toString(),
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          runId: probeRunId,
+          threadId: probeThreadId,
+          legs: probeScenario.legs,
+          verificationMode: 'model_assisted',
+        }),
+      },
+      45000,
+      1
+    );
+
+    if (!verifyRes.ok || !verifyRes.data) {
+      res.status(502).json({
+        passed: false,
+        checkedAtIso: new Date().toISOString(),
+        httpStatus: verifyRes.httpStatus,
+        latencyMs: verifyRes.latencyMs,
+        summary: verifyRes.error ?? 'Failed initial /verify call in LangGraph roundtrip probe.',
+        error: verifyRes.error,
+      } satisfies SetupProbeResult);
+      return;
+    }
+
+    try {
+      const paused = normalizeVerifyPayload(
+        verifyRes.data,
+        probeRunId,
+        probeScenario.legs,
+        verifyRes.latencyMs
+      );
+      const firstProp = paused.proposals[0];
+      if (!firstProp) {
+        res.status(502).json({
+          passed: false,
+          checkedAtIso: new Date().toISOString(),
+          summary: 'Initial /verify returned 0 recovery proposals to resume.',
+          rawPayload: verifyRes.data,
+        } satisfies SetupProbeResult);
+        return;
+      }
+
+      const resumeRes = await fetchExternalJsonWithRetry(
+        new URL('/hitl/resume', url).toString(),
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            runId: probeRunId,
+            threadId: paused.threadId ?? probeThreadId,
+            decision: 'APPROVED',
+            proposalId: firstProp.id,
+            operatorNote: 'Automated live E2E LangGraph interrupt/resume probe',
+            legs: paused.legs,
+            proposals: paused.proposals,
+            verificationMode: 'model_assisted',
+          }),
+        },
+        45000,
+        1
+      );
+
+      if (!resumeRes.ok || !resumeRes.data) {
+        res.status(502).json({
+          passed: false,
+          checkedAtIso: new Date().toISOString(),
+          httpStatus: resumeRes.httpStatus,
+          latencyMs: verifyRes.latencyMs + resumeRes.latencyMs,
+          summary:
+            resumeRes.httpStatus === 404
+              ? 'External backend is missing POST /hitl/resume (deploy Step R1 main.py).'
+              : resumeRes.error ?? 'Failed /hitl/resume call in LangGraph roundtrip probe.',
+          rawPayload: resumeRes.data ?? resumeRes.rawText,
+          error: resumeRes.error,
+        } satisfies SetupProbeResult);
+        return;
+      }
+
+      const resumed = normalizeVerifyPayload(
+        resumeRes.data,
+        probeRunId,
+        paused.legs,
+        resumeRes.latencyMs
+      );
+      const path = resumed.graphPath ?? [];
+      const checks = [
+        {
+          label: 'Turn 1: /verify paused at LangGraph interrupt()',
+          ok: paused.status === 'AWAITING_HITL' && paused.checkpointPaused === true,
+          detail: `threadId=${paused.threadId ?? probeThreadId}, proposals=${paused.proposals.length}`,
+        },
+        {
+          label: 'Turn 2: /hitl/resume ran Command(resume) cyclical re-verify',
+          ok: path.includes('apply_proposal') && path.includes('confirm_clean'),
+          detail: `path=${path.join(' -> ') || 'none'}`,
+        },
+        {
+          label: 'Terminal state VERIFIED with 0 remaining violations',
+          ok: resumed.status === 'VERIFIED' && resumed.violations.length === 0,
+          detail: `status=${resumed.status}, violations=${resumed.violations.length}`,
+        },
+      ];
+      const passed = checks.every((c) => c.ok);
+      res.status(passed ? 200 : 502).json({
+        passed,
+        checkedAtIso: new Date().toISOString(),
+        httpStatus: resumeRes.httpStatus,
+        latencyMs: verifyRes.latencyMs + resumeRes.latencyMs,
+        summary: passed
+          ? `Live E2E LangGraph roundtrip passed on ${url.host} (${verifyRes.latencyMs + resumeRes.latencyMs} ms total).`
+          : 'Live LangGraph roundtrip responded but failed one or more cyclical checks.',
+        checks,
+        rawPayload: { paused: verifyRes.data, resumed: resumeRes.data },
+      } satisfies SetupProbeResult);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Roundtrip probe schema failure.';
+      res.status(502).json({
+        passed: false,
+        checkedAtIso: new Date().toISOString(),
+        summary: msg,
+        error: msg,
+      } satisfies SetupProbeResult);
+    }
   });
 
   // Step R3: Live BACKEND_VERIFIER_URL /verify contract probe

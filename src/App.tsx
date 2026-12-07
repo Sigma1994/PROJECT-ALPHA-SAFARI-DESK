@@ -64,6 +64,10 @@ export default function App() {
   const [legs, setLegs] = useState<ItineraryLeg[]>([]);
 
   const [runId, setRunId] = useState<string>('RG-INIT');
+  const [threadId, setThreadId] = useState<string | undefined>(undefined);
+  const [orchestratorEngine, setOrchestratorEngine] = useState<string | undefined>(undefined);
+  const [graphPath, setGraphPath] = useState<string[]>([]);
+  const [checkpointPaused, setCheckpointPaused] = useState<boolean>(false);
   const [verificationMode, setVerificationMode] = useState<VerificationMode>('model_assisted');
   const [backendHealth, setBackendHealth] = useState<BackendHealthStatus>(INITIAL_HEALTH);
   const [backendLatencyMs, setBackendLatencyMs] = useState<number | null>(null);
@@ -337,6 +341,10 @@ export default function App() {
     setExecutiveSummary(null);
     setSummaryError(undefined);
     setRunId(`RG-${Date.now().toString(36).toUpperCase().slice(-6)}`);
+    setThreadId(undefined);
+    setOrchestratorEngine(undefined);
+    setGraphPath([]);
+    setCheckpointPaused(false);
   };
 
   const handleConvertRequestToItinerary = async (req: TripRequestRecord) => {
@@ -422,6 +430,10 @@ export default function App() {
     setStepLogs([]);
     setSnapshots([]);
     setModelRanking(null);
+    setThreadId(undefined);
+    setOrchestratorEngine(undefined);
+    setGraphPath([]);
+    setCheckpointPaused(false);
     setCustomTitleOverride(`Client Request: ${req.clientName} (${req.targetRegions})`);
     setCustomSummaryOverride(
       `${req.paxCount} guest(s), ${req.roomsRequested} room(s), ${req.nights} night(s) starting ${req.startDateIso}. Budget $${req.budgetUsd.toLocaleString()}. ${req.specialNotes}`
@@ -530,6 +542,10 @@ export default function App() {
       setProposals(payload.proposals);
       setStepLogs(payload.stepLogs);
       setModelRanking(payload.modelRanking ?? null);
+      setThreadId(payload.threadId);
+      setOrchestratorEngine(payload.orchestratorEngine);
+      setGraphPath(payload.graphPath ?? []);
+      setCheckpointPaused(Boolean(payload.checkpointPaused));
       void refreshBackendHealth();
 
       captureSnapshot(
@@ -558,6 +574,10 @@ export default function App() {
           violations: payload.violations,
           proposals: payload.proposals,
           stepLogs: payload.stepLogs,
+          threadId: payload.threadId,
+          orchestratorEngine: payload.orchestratorEngine,
+          graphPath: payload.graphPath,
+          checkpointPaused: payload.checkpointPaused,
         }).catch((persistErr) => {
           setApiError(
             persistErr instanceof Error
@@ -589,6 +609,7 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           runId,
+          ...(threadId ? { threadId } : {}),
           decision,
           proposalId,
           operatorNote,
@@ -596,6 +617,7 @@ export default function App() {
           proposals,
           stepLogs,
           violations,
+          verificationMode,
           ruleConfig,
           supplierOverrides: firestoreSuppliers,
         }),
@@ -614,6 +636,10 @@ export default function App() {
       setViolations(payload.violations);
       setProposals(payload.proposals);
       setStepLogs(payload.stepLogs);
+      if (payload.threadId) setThreadId(payload.threadId);
+      if (payload.orchestratorEngine) setOrchestratorEngine(payload.orchestratorEngine);
+      if (payload.graphPath) setGraphPath(payload.graphPath);
+      setCheckpointPaused(Boolean(payload.checkpointPaused));
 
       captureSnapshot(
         decision === 'APPROVED' ? 'Post-Approval Re-Verification' : 'Operator Hold / Reject',
@@ -645,6 +671,10 @@ export default function App() {
           violations: payload.violations,
           proposals: payload.proposals,
           stepLogs: payload.stepLogs,
+          threadId: payload.threadId ?? threadId,
+          orchestratorEngine: payload.orchestratorEngine ?? orchestratorEngine,
+          graphPath: payload.graphPath ?? graphPath,
+          checkpointPaused: Boolean(payload.checkpointPaused),
         }).catch((persistErr) => {
           setApiError(
             persistErr instanceof Error
@@ -1000,6 +1030,10 @@ export default function App() {
             violations={violations}
             stepLogs={stepLogs}
             modelRanking={modelRanking}
+            orchestratorEngine={orchestratorEngine}
+            threadId={threadId}
+            graphPath={graphPath}
+            checkpointPaused={checkpointPaused}
             evalSuite={evalSuite}
             evalError={evalError}
             benchmark={benchmark}
@@ -1037,6 +1071,10 @@ export default function App() {
             setProposals(archivedRun.proposals);
             setStepLogs(archivedRun.stepLogs);
             setModelRanking(null);
+            setThreadId(archivedRun.threadId);
+            setOrchestratorEngine(archivedRun.orchestratorEngine);
+            setGraphPath(archivedRun.graphPath ?? []);
+            setCheckpointPaused(Boolean(archivedRun.checkpointPaused));
             setApiError(undefined);
             setExecutiveSummary(null);
             setActivePage('executive');

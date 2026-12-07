@@ -193,6 +193,10 @@ export interface PersistedVerificationRun {
   violations: ConstraintViolation[];
   proposals: ResolutionProposal[];
   stepLogs: AgentStepLog[];
+  threadId?: string;
+  orchestratorEngine?: string;
+  graphPath?: string[];
+  checkpointPaused?: boolean;
   createdAtIso?: string;
   updatedAtIso?: string;
 }
@@ -216,6 +220,14 @@ export interface BackendHealthStatus {
   checkedAtIso: string;
   error?: string;
   rawHealth?: unknown;
+  deploySync?: {
+    status: 'UP_TO_DATE' | 'OUTDATED_BACKEND' | 'UNKNOWN';
+    engine?: string;
+    version?: string;
+    checkpointStore?: string;
+    geminiNodeReady?: boolean;
+    message: string;
+  };
 }
 
 export interface StateSnapshot {
@@ -295,6 +307,10 @@ export interface VerificationResponse {
   stepLogs: AgentStepLog[];
   verificationMode?: VerificationMode;
   modelRanking?: RecoveryRankingResult;
+  orchestratorEngine?: string;
+  threadId?: string;
+  graphPath?: string[];
+  checkpointPaused?: boolean;
 }
 
 export interface HitlDecisionResponse {
@@ -306,6 +322,10 @@ export interface HitlDecisionResponse {
   violations: ConstraintViolation[];
   proposals: ResolutionProposal[];
   stepLogs: AgentStepLog[];
+  orchestratorEngine?: string;
+  threadId?: string;
+  graphPath?: string[];
+  checkpointPaused?: boolean;
 }
 
 export interface EvalSuiteResponse {
@@ -341,6 +361,7 @@ export interface SetupTemplatesResponse {
   mainPy: string;
   requirementsTxt: string;
   renderYaml: string;
+  runtimeTxt?: string;
   dockerfile?: string;
   colabScript: string;
   sampleColabJson: string;
